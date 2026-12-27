@@ -2,17 +2,30 @@
 
 `define UART_TX_ADDR 32'h20020
 
-module riscv(
+module riscv #(
+    parameter IMEM_FILE = "/home/ttt/Desktop/riscv/RISCV/RISCV.srcs/sources_1/new/soft/code.hex",
+    parameter DMEM_FILE = "/home/ttt/Desktop/riscv/RISCV/RISCV.srcs/sources_1/new/soft/data.hex"
+)(
       clk,
       reset,
       uart_en,
-      uart_tx_data
+      uart_tx_data,
+      trap,
+      trap_cause
     );
 
     input wire clk;              
     input wire reset;           
     output reg uart_en;
     output reg [7:0] uart_tx_data;
+    // Sticky fault indication; reset resumes execution (no privileged ISA).
+    output reg trap;
+    output reg [3:0] trap_cause;
+    reg fault;
+    reg [3:0] fault_cause;
+    localparam IMEM_ADDR_WIDTH = 12; // 16 KiB
+    localparam DMEM_ADDR_WIDTH = 15; // 128 KiB
+    wire fetch_valid = (pc[31:IMEM_ADDR_WIDTH+2] == 0) && (pc[1:0] == 0);
     
     wire [31:0] inst;
     reg [3:0] wmem;
@@ -30,12 +43,20 @@ module riscv(
     
     // pc
     always_ff @ (posedge clk) begin
-        if (reset) pc <= 0;
-        else       pc <= next_pc;
+        if (reset) begin
+            pc <= 0;
+            trap <= 0;
+            trap_cause <= 0;
+        end else if (!trap) begin
+            if (fault) begin
+                trap <= 1;
+                trap_cause <= fault_cause;
+            end else pc <= next_pc;
+        end
     end
    
     // fetch 
-    imem imem0(
+    imem #(.MEM_FILE(IMEM_FILE), .addr_width(IMEM_ADDR_WIDTH)) imem0(
         .clk(clk),
         .pc(pc),
         .inst(inst)
@@ -146,6 +167,8 @@ module riscv(
         is_load = 0;
         is_store = 0;
         is_jump = 0;
+        fault = 0;
+        fault_cause = 0;
         
         case (1'b1)
             i_add: begin                                   // add
@@ -205,10 +228,12 @@ module riscv(
 
             i_slt: begin                                   // slt
               if ($signed(a) < $signed(b)) alu_out = 1; 
+              is_write_back = 1;
             end
 
             i_sltu: begin                                  // sltu
               if ({1'b0,a} < {1'b0,b}) alu_out = 1; 
+              is_write_back = 1;
             end
 
             i_addi: begin                                  // addi
@@ -233,11 +258,12 @@ module riscv(
 
             i_slti: begin                                  // slti
               if ($signed(a) < $signed(simm)) alu_out = 1; 
+              is_write_back = 1;
             end
 
             i_sltiu: begin                                 // sltiu
-              if ({1'b0,a} < {1'b0,simm}) 
-                alu_out = 1; 
+              if (a < simm) alu_out = 1;
+              is_write_back = 1;
                 end
 
             i_lw: begin                                    // load 4bytes
@@ -295,6 +321,7 @@ module riscv(
               endcase
               
               if(alu_out == `UART_TX_ADDR) begin
+                   is_store = 0; // MMIO must not write the RAM array.
                    uart_en = 1;
                    uart_tx_data = store_data[7:0];
               end
@@ -311,6 +338,7 @@ module riscv(
                 4'b1100: store_data = {b[15:0],16'b0};   
                 default: store_data = 0;
               endcase
+
             end
 
             i_sw: begin                                    // 4 bytes store
@@ -318,6 +346,7 @@ module riscv(
               mem_addr  = {2'b0, alu_out[31:2]};
               wmem = 4'b1111;                              // Which Byte position is it sorted to?
               is_store = 1;
+
             end
 
             i_beq: begin                                   // beq
@@ -401,14 +430,14 @@ module riscv(
             end
             
             i_mulh:begin
-                mul = $signed($signed(a) * $signed(b));
+                mul = $signed({{32{a[31]}}, a}) * $signed({{32{b[31]}}, b});
                 alu_out = mul[63:32]; 
                 is_write_back = 1;
                 
             end
             
             i_mulhsu:begin
-                mul = $signed($signed(a) * $signed({1'b0, b}));
+                mul = $signed({{32{a[31]}}, a}) * $signed({32'b0, b});
                 alu_out = mul[63:32];
                 is_write_back = 1;
             end
@@ -420,35 +449,76 @@ module riscv(
             end
             
             i_div:begin
-                alu_out = $signed($signed(a) / $signed(b));
+                if (b == 0) alu_out = 32'hffffffff;
+                else if (a == 32'h80000000 && b == 32'hffffffff)
+                    alu_out = 32'h80000000;
+                else alu_out = $signed(a) / $signed(b);
                 is_write_back = 1;
             end
             
             i_divu:begin
-                alu_out = a / b;
+                alu_out = (b == 0) ? 32'hffffffff : a / b;
                 is_write_back = 1;
             end
             
             i_rem:begin
-                alu_out = $signed($signed(a) % $signed(b));
+                if (b == 0) alu_out = a;
+                else if (a == 32'h80000000 && b == 32'hffffffff)
+                    alu_out = 0;
+                else alu_out = $signed(a) % $signed(b);
                 is_write_back = 1;
             end
             
             i_remu:begin
-                alu_out = a % b;
+                alu_out = (b == 0) ? a : a % b;
                 is_write_back = 1;
             end
-            default:;
  
+            i_fence, i_fencei: begin end
+            i_ecall: begin fault = 1; fault_cause = 11; end
+            i_ebreak: begin fault = 1; fault_cause = 3; end
+            // Includes CSR instructions: Zicsr is not implemented by this core.
+            default: begin fault = 1; fault_cause = 2; end
         endcase
+
+        // Reject misaligned accesses instead of silently rounding the address down.
+        if ((is_load || is_store) &&
+            (((i_lh || i_lhu || i_sh) && alu_out[0]) ||
+             ((i_lw || i_sw) && (alu_out[1:0] != 0)))) begin
+            fault = 1;
+            fault_cause = is_store ? 6 : 4;
+        end else if ((is_load || is_store) && (alu_out[31:DMEM_ADDR_WIDTH+2] != 0)) begin
+            fault = 1;
+            fault_cause = is_store ? 7 : 5;
+        end
+        if (is_jump && (jump_addr[1:0] != 0)) begin
+            fault = 1;
+            fault_cause = 0;
+        end
+        if (!fetch_valid) begin
+            fault = 1;
+            fault_cause = (pc[1:0] != 0) ? 0 : 1;
+        end
+
+        // No architectural side effects during reset, after a halt, or on a fault.
+        if (reset || trap || fault) begin
+            is_write_back = 0;
+            is_store = 0;
+            is_load = 0;
+            rmem = 0;
+            wmem = 0;
+            uart_en = 0;
+            uart_tx_data = 0;
+        end
     end
     
     wire [31:0] mem_out;
 
     // store/load
-    dmem dmem0(
+    dmem #(.MEM_FILE(DMEM_FILE), .addr_width(DMEM_ADDR_WIDTH)) dmem0(
         .clk(clk),
         .is_store(is_store),
+        .wmem(wmem),
         .is_load(is_load),
         .mem_addr(mem_addr),
         .store_data(store_data),
@@ -483,7 +553,7 @@ module riscv(
     wire [31:0] write_back_data = is_load ? load_data : alu_out;
 
     always_ff @ (posedge clk) begin
-        if (is_write_back && (rd != 0)) begin                 // rd = 0 is zero register, so cannot write back.
+        if (!reset && !trap && !fault && is_write_back && (rd != 0)) begin                 // rd = 0 is zero register, so cannot write back.
             regfile[rd] <= write_back_data;                 
         end
     end

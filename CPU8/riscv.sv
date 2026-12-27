@@ -2,17 +2,30 @@
 `include "define.sv"
 
 
-module riscv(
+module riscv #(
+    parameter IMEM_FILE = "/home/ttt/Desktop/riscv/RISCV/RISCV.srcs/sources_1/new/soft/code.hex",
+    parameter DMEM_FILE = "/home/ttt/Desktop/riscv/RISCV/RISCV.srcs/sources_1/new/soft/data.hex"
+)(
       clk,
       reset,
       uart_en,
-      uart_tx_data
+      uart_tx_data,
+      trap,
+      trap_cause
     );
 
     input wire clk;             // clock 
     input wire reset;           // reset
     output reg uart_en;
     output reg [7:0] uart_tx_data;
+    output reg trap;
+    output reg [3:0] trap_cause;
+    reg valid_de, valid_ex;
+    reg fault;
+    reg [3:0] fault_cause;
+    reg [1:0] drain;
+    wire stopping = trap || (drain != 0);
+
     
     reg [31:0] pc;        
     reg [31:0] jump_addr;
@@ -22,34 +35,37 @@ module riscv(
     wire [31:0] pc_plus = pc + 4;
     wire [31:0] next_pc = (is_jump) ? jump_addr : pc_plus ;
     
-    // pc
-    always_ff @ (posedge clk) begin
-        if (reset) pc <= 0;
-        else if(is_stoll) pc <= pc;
-        else       pc <= next_pc;
+    // Drain older MEM/WB instructions before reporting a halted fault.
+    always_ff @(posedge clk) begin
+        if (reset) begin pc <= 0; trap <= 0; trap_cause <= 0; drain <= 0; end
+        else if (drain != 0) begin
+            drain <= drain - 1;
+            if (drain == 1) trap <= 1;
+        end else if (!trap) begin
+            if (fault) begin pc <= pc_ex; trap_cause <= fault_cause; drain <= 2; end
+            else if (!is_stoll) pc <= next_pc;
+        end
     end
-   
+
     // fetch 
-    imem imem0(
+    imem #(.MEM_FILE(IMEM_FILE)) imem0(
         .clk(clk),
+        .reset(reset || stopping || fault),
         .is_jump(is_jump),
         .is_stoll(is_stoll),
         .pc(pc),
         .inst(inst)   // FETCH/DECODE pipline      
     );
 
-    //FETCH/DECODE pipeline reg
-    always_ff@(posedge clk)begin
-      if(is_stoll)begin
-        pc_de <= pc_de;
-        pc_plus_de <= pc_plus_de;
-      end else if(is_jump)begin
-        pc_de <= 0;
-        pc_plus_de <= 0;
-      end else begin
-        pc_de <= pc;
-        pc_plus_de <= pc_plus;
-      end
+    // FETCH/DECODE metadata and validity follow the instruction register.
+    always_ff @(posedge clk) begin
+        if (reset || stopping || fault) begin
+            valid_de <= 0; pc_de <= 0; pc_plus_de <= 0;
+        end else if (!is_stoll) begin
+            valid_de <= !is_jump;
+            pc_de <= is_jump ? 0 : pc;
+            pc_plus_de <= is_jump ? 0 : pc_plus;
+        end
     end
 
     reg [31:0] inst;
@@ -80,6 +96,7 @@ module riscv(
     reg  [31:0] regfile [1:31];                          //  regfile[0] is zero register.
 
     always_comb begin
+      de = '0;
         opcode    = inst[6:0];  
         funct3    = inst[14:12];
         funct7    = inst[31:25];
@@ -173,53 +190,60 @@ module riscv(
     reg [31:0] pc_ex;   
     reg [31:0] pc_plus_ex;
 
-    always_ff@(posedge clk)begin
-      if(is_stoll)begin
-          a_ex         <= a_ex         ;
-          b_ex         <= b_ex         ;
-          jaloffset_ex <= jaloffset_ex ;
-          broffset_ex  <= broffset_ex  ;
-          shamt_ex     <= shamt_ex     ;
-          simm_ex      <= simm_ex      ;
-          uimm_ex      <= uimm_ex      ;
-          stimm_ex     <= stimm_ex     ;
-          rd_ex        <= rd_ex        ;
-          rs1_ex       <= rs1_ex       ;
-          rs2_ex       <= rs2_ex       ;
-          pc_ex        <= pc_ex        ;
-          pc_plus_ex   <= pc_plus_ex   ;      
-          ex           <= ex           ;
-      end else if(is_jump)begin
-          a_ex         <= 0;
-          b_ex         <= 0;
-          jaloffset_ex <= 0;
-          broffset_ex  <= 0;
-          shamt_ex     <= 0;
-          simm_ex      <= 0;
-          uimm_ex      <= 0;
-          stimm_ex     <= 0;
-          rd_ex        <= 0;
-          rs1_ex       <= 0;
-          rs2_ex       <= 0;
-          pc_ex        <= 0;
-          pc_plus_ex   <= 0;
-          ex           <= 0;
-      end else begin
-        a_ex         <= a_de        ;
-        b_ex         <= b_de        ;
-        jaloffset_ex <= jaloffset_de;
-        broffset_ex  <= broffset_de ;
-        shamt_ex     <= shamt_de    ;
-        simm_ex      <= simm_de     ;
-        uimm_ex      <= uimm_de     ;
-        stimm_ex     <= stimm_de    ;
-        rd_ex        <= rd_de       ;
-        rs1_ex       <= rs1_de      ;
-        rs2_ex       <= rs2_de      ;
-        pc_ex        <= pc_de;
-        pc_plus_ex   <= pc_plus_de;        
-        ex           <= de;
-      end
+    always_ff @(posedge clk) begin
+        if (reset || stopping || fault) begin
+            valid_ex <= 0;
+            a_ex <= 0;
+            b_ex <= 0;
+            jaloffset_ex <= 0;
+            broffset_ex <= 0;
+            shamt_ex <= 0;
+            simm_ex <= 0;
+            uimm_ex <= 0;
+            stimm_ex <= 0;
+            rd_ex <= 0;
+            rs1_ex <= 0;
+            rs2_ex <= 0;
+            pc_ex <= 0;
+            pc_plus_ex <= 0;
+            ex <= '0;
+        end else if (is_stoll) begin
+            // Preserve operands already supplied by WB while waiting for a load.
+            a_ex <= a;
+            b_ex <= b;
+        end else if (is_jump) begin
+            valid_ex <= 0;
+            a_ex <= 0;
+            b_ex <= 0;
+            jaloffset_ex <= 0;
+            broffset_ex <= 0;
+            shamt_ex <= 0;
+            simm_ex <= 0;
+            uimm_ex <= 0;
+            stimm_ex <= 0;
+            rd_ex <= 0;
+            rs1_ex <= 0;
+            rs2_ex <= 0;
+            pc_ex <= 0;
+            pc_plus_ex <= 0;
+            ex <= '0;
+        end else begin
+            valid_ex <= valid_de;
+            a_ex <= a_de;
+            b_ex <= b_de;
+            jaloffset_ex <= jaloffset_de;
+            broffset_ex <= broffset_de;
+            shamt_ex <= shamt_de;
+            simm_ex <= simm_de;
+            uimm_ex <= uimm_de;
+            stimm_ex <= stimm_de;
+            rd_ex <= rd_de;
+            rs1_ex <= rs1_de;
+            rs2_ex <= rs2_de;
+            pc_ex <= pc_de;
+            pc_plus_ex <= pc_plus_de;
+            ex <= de;
+        end
     end
 
     // EXECUTE STATGE
@@ -238,6 +262,8 @@ module riscv(
     reg [31:0] store_data_ex;
     
     always_comb begin                                      
+        fault = 0;
+        fault_cause = 0;
         alu_out_ex = 0;                                             
         mem_addr_ex  = 0;                                     
         is_write_back_ex = 0;                                    
@@ -253,11 +279,11 @@ module riscv(
         store_data_ex = 0;
 
         // forwarding 
-        a = (!is_load_mem & is_write_back_mem & (rd_mem == rs1_ex)) ? alu_out_mem : (is_write_back_wb & (rd_wb == rs1_ex)) ? write_back_data : a_ex;
-        b = (!is_load_mem & is_write_back_mem & (rd_mem == rs2_ex)) ? alu_out_mem : (is_write_back_wb & (rd_wb == rs2_ex)) ? write_back_data : b_ex;
+        a = (rs1_ex == 0) ? 0 : (!is_load_mem & is_write_back_mem & (rd_mem == rs1_ex)) ? alu_out_mem : (is_write_back_wb & (rd_wb == rs1_ex)) ? write_back_data : a_ex;
+        b = (rs2_ex == 0) ? 0 : (!is_load_mem & is_write_back_mem & (rd_mem == rs2_ex)) ? alu_out_mem : (is_write_back_wb & (rd_wb == rs2_ex)) ? write_back_data : b_ex;
         
         // stoll
-        is_stoll = (is_load_mem & ((rd_mem == rs1_ex) | (rd_mem == rs2_ex)));
+        is_stoll = valid_ex && is_load_mem && (rd_mem != 0) && ((rd_mem == rs1_ex) || (rd_mem == rs2_ex));
           
         case (1'b1)
             ex.i_add: begin                                   
@@ -317,10 +343,12 @@ module riscv(
 
             ex.i_slt: begin                                   
               if ($signed(a) < $signed(b)) alu_out_ex = 1; 
+          is_write_back_ex = 1;
             end
 
             ex.i_sltu: begin                                  
               if ({1'b0,a} < {1'b0,b}) alu_out_ex = 1; 
+          is_write_back_ex = 1;
             end
 
             ex.i_addi: begin                                  
@@ -345,11 +373,13 @@ module riscv(
 
             ex.i_slti: begin                                  
               if ($signed(a) < $signed(simm_ex)) alu_out_ex = 1; 
+          is_write_back_ex = 1;
             end
 
             ex.i_sltiu: begin                                 
               if ({1'b0,a} < {1'b0,simm_ex}) 
                 alu_out_ex = 1; 
+          is_write_back_ex = 1;
                 end
 
             ex.i_lw: begin                                    // load 4bytes
@@ -407,6 +437,7 @@ module riscv(
               endcase
               
               if(alu_out_ex == UART_TX_ADDR) begin
+                   is_store_ex = 0;
                    uart_en = 1;
                    uart_tx_data = store_data_ex[7:0];
               end
@@ -513,14 +544,14 @@ module riscv(
             end
             
             ex.i_mulh: begin
-                mul = $signed($signed(a) * $signed(b));
+                mul = $signed({{32{a[31]}}, a}) * $signed({{32{b[31]}}, b});
                 alu_out_ex = mul[63:32]; 
                 is_write_back_ex = 1;
                 
             end
             
             ex.i_mulhsu: begin
-                mul = $signed($signed(a) * $signed({1'b0, b}));
+                mul = $signed({{32{a[31]}}, a}) * $signed({32'b0, b});
                 alu_out_ex = mul[63:32];
                 is_write_back_ex = 1;
             end
@@ -532,27 +563,68 @@ module riscv(
             end
             
             ex.i_div: begin
-                alu_out_ex = $signed($signed(a) / $signed(b));
+                if (b == 0) alu_out_ex = 32'hffffffff;
+          else if (a == 32'h80000000 && b == 32'hffffffff) alu_out_ex = 32'h80000000;
+          else alu_out_ex = $signed(a) / $signed(b);
                 is_write_back_ex = 1;
             end
             
             ex.i_divu: begin
-                alu_out_ex = a / b;
+                alu_out_ex = (b == 0) ? 32'hffffffff : a / b;
                 is_write_back_ex = 1;
             end
             
             ex.i_rem: begin
-                alu_out_ex = $signed($signed(a) % $signed(b));
+                if (b == 0) alu_out_ex = a;
+          else if (a == 32'h80000000 && b == 32'hffffffff) alu_out_ex = 0;
+          else alu_out_ex = $signed(a) % $signed(b);
                 is_write_back_ex = 1;
             end
             
             ex.i_remu: begin
-                alu_out_ex = a % b;
+                alu_out_ex = (b == 0) ? a : a % b;
                 is_write_back_ex = 1;
             end
-            default:;
- 
+            ex.i_fence, ex.i_fencei: begin end
+            ex.i_ecall: begin fault = 1; fault_cause = 11; end
+            ex.i_ebreak: begin fault = 1; fault_cause = 3; end
+            default: begin fault = 1; fault_cause = 2; end
         endcase
+
+        // Reject misaligned accesses instead of silently rounding the address down.
+        if ((is_load_ex || is_store_ex) &&
+            (((ex.i_lh || ex.i_lhu || ex.i_sh) && alu_out_ex[0]) ||
+             ((ex.i_lw || ex.i_sw) && (alu_out_ex[1:0] != 0)))) begin
+            fault = 1;
+            fault_cause = is_store_ex ? 6 : 4;
+        end else if ((is_load_ex || is_store_ex) && (alu_out_ex[31:17] != 0)) begin
+            fault = 1;
+            fault_cause = is_store_ex ? 7 : 5;
+        end
+        if (is_jump && (jump_addr[1:0] != 0)) begin
+            fault = 1;
+            fault_cause = 0;
+        end
+        if ((pc_ex[31:14] != 0) || (pc_ex[1:0] != 0)) begin
+            fault = 1;
+            fault_cause = (pc_ex[1:0] != 0) ? 0 : 1;
+        end
+
+        // No architectural side effects during reset, after a halt, or on a fault.
+        if (!valid_ex || is_stoll) begin
+            fault = 0;
+            fault_cause = 0;
+        end
+        if (reset || stopping || fault || !valid_ex || is_stoll) begin
+            is_write_back_ex = 0;
+            is_store_ex = 0;
+            is_load_ex = 0;
+            rmem_ex = 0;
+            wmem = 0;
+            is_jump = 0;
+            uart_en = 0;
+            uart_tx_data = 0;
+        end
     end
     
     // MEM STAGE
@@ -562,6 +634,7 @@ module riscv(
     reg is_write_back_mem;             
     reg [31:0] alu_out_mem;     
 
+    reg [3:0] wmem_mem;
     reg [4:0] rmem_mem;
     reg [31:0] mem_addr_mem;
     reg [31:0] store_data_mem;
@@ -569,7 +642,8 @@ module riscv(
 
     // execute/mem pipline
     always@(posedge clk)begin
-      if(is_stoll)begin
+      if(reset || stopping || fault || is_stoll)begin
+        wmem_mem <= 0;
         is_store_mem      <= 0;
         is_load_mem       <= 0;
         rd_mem            <= 0;
@@ -580,6 +654,7 @@ module riscv(
         store_data_mem    <= 0;
         
       end else begin
+        wmem_mem <= wmem;
         is_store_mem      <= is_store_ex;
         is_load_mem       <= is_load_ex;
         rd_mem            <= rd_ex;
@@ -592,11 +667,12 @@ module riscv(
       end
     end
       
-    dmem dmem0(
+    dmem #(.MEM_FILE(DMEM_FILE)) dmem0(
         .clk(clk),
-        .is_store(is_store_mem),
-        .is_load(is_load_mem),
+        .is_store(is_store_mem && !reset && !trap),
+        .is_load(is_load_mem && !reset && !trap),
         .mem_addr(mem_addr_mem),
+        .wmem(wmem_mem),
         .store_data(store_data_mem),
         .load_data(load_data_mem)
     );
@@ -609,12 +685,17 @@ module riscv(
     reg [4:0] rmem_wb;
 
     // mem/write back pipline
-    always_ff@(posedge clk)begin
-      is_write_back_wb <= is_write_back_mem;
-      is_load_wb       <= is_load_mem; 
-      alu_out_wb       <= alu_out_mem;
-      rd_wb            <= rd_mem;
-      rmem_wb          <= rmem_mem;
+    always_ff @(posedge clk) begin
+        if (reset || trap) begin
+            is_write_back_wb <= 0; is_load_wb <= 0;
+            alu_out_wb <= 0; rd_wb <= 0; rmem_wb <= 0;
+        end else begin
+            is_write_back_wb <= is_write_back_mem;
+            is_load_wb <= is_load_mem;
+            alu_out_wb <= alu_out_mem;
+            rd_wb <= rd_mem;
+            rmem_wb <= rmem_mem;
+        end
     end
 
     always_comb begin
@@ -645,7 +726,7 @@ module riscv(
     wire [31:0] write_back_data = is_load_wb ? load_data_wb : alu_out_wb;
 
     always_ff @ (posedge clk) begin
-        if (is_write_back_wb && (rd_wb != 0)) begin                 // rd_de = 0 is zero register, so cannot write back.
+        if (!reset && !trap && is_write_back_wb && (rd_wb != 0)) begin                 // rd_de = 0 is zero register, so cannot write back.
             regfile[rd_wb] <= write_back_data;                 
         end
     end

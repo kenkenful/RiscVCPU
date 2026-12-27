@@ -1,8 +1,11 @@
 `default_nettype none
 `include "define.sv"
 
-module imem(
+module imem #(
+    parameter MEM_FILE = "/home/ttt/Desktop/riscv/RISCV/RISCV.srcs/sources_1/new/soft/code.hex"
+)(
    clk,
+   reset,
    is_interrupt,
    is_jump,
    is_stoll,
@@ -11,6 +14,7 @@ module imem(
 );
     
     input wire clk;
+    input wire reset;
     input wire is_interrupt;
     input wire is_jump;
     input wire is_stoll;
@@ -20,20 +24,16 @@ module imem(
     // Block RAM
     reg [data_width-1:0] mem [2**inst_addr_width-1:0];  // instruction melmory
 
-    initial begin 
-        integer i = 0;
-        $readmemh("/home/ttt/Desktop/riscv/RISCV/RISCV.srcs/sources_1/new/soft/code.hex", mem);
-        
-        for(i=0; i<100; i=i+1)begin
-                   $display( "%x: %x",i*4, mem[i]);
-        end 
+    initial begin
+        if (MEM_FILE != "") $readmemh(MEM_FILE, mem);
     end
 
-    always_ff@(posedge clk)begin
-        if(is_interrupt)  inst <= 0;
-        else if(is_stoll) inst <= inst;
-        else if(is_jump)  inst <= 0;
-        else              inst <= mem[pc[31:2]];
+    always_ff @(posedge clk) begin
+        if (reset) inst <= 32'h00000013;
+        else if (is_stoll) inst <= inst;
+        else if (is_jump || is_interrupt) inst <= 32'h00000013;
+        else if (pc[31:14] == 0 && pc[1:0] == 0) inst <= mem[pc[13:2]];
+        else inst <= 32'h00000013;
     end
  
 endmodule

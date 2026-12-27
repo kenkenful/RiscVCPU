@@ -1,7 +1,10 @@
 `default_nettype none
 `include "define.sv"
 
-module riscv(
+module riscv #(
+    parameter IMEM_FILE = "/home/ttt/Desktop/riscv/RISCV/RISCV.srcs/sources_1/new/soft/code.hex",
+    parameter DMEM_FILE = "/home/ttt/Desktop/riscv/RISCV/RISCV.srcs/sources_1/new/soft/data.hex"
+)(
     clk,
     reset,
     uart_en,
@@ -12,6 +15,21 @@ module riscv(
   input wire reset;           
   output reg uart_en;
   output reg [7:0] uart_tx_data;
+  reg [31:0] fault_value;
+  wire timer_mmio = (alu_out == MTIME_ADDR || alu_out == MTIMECMP_ADDR);
+  wire ram_read = !reset && !is_exception && ((is_load && !timer_mmio) || is_atomic);
+  wire ram_write = !reset && !is_exception &&
+      ((is_store && !timer_mmio) ||
+       (is_atomic && !i_lr && (!i_sc || (reservation_valid && reservation_reg == a))));
+  reg valid_de;
+
+
+  function automatic csr_supported(input [11:0] addr);
+    case (addr)
+      MSTATUS_ADDR, MIE_ADDR, MTVEC_ADDR, MEPC_ADDR, MCAUSE_ADDR, MTVAL_ADDR, MIP_ADDR, PMPCFG0, PMPCFG1, PMPCFG2, PMPCFG3, PMPADDR0, PMPADDR1, PMPADDR2, PMPADDR3, PMPADDR4, PMPADDR5, PMPADDR6, PMPADDR7, PMPADDR8, PMPADDR9, PMPADDR10, PMPADDR11, PMPADDR12, PMPADDR13, PMPADDR14, PMPADDR15: csr_supported = 1;
+      default: csr_supported = 0;
+    endcase
+  endfunction
 
   function [3:0] ex_order(input [4:0] ex_code);
   begin
@@ -58,29 +76,22 @@ module riscv(
   reg [31:0] pc_plus_de;
 
   // fetch 
-  imem imem0(
+  imem #(.MEM_FILE(IMEM_FILE)) imem0(
       .clk(clk),
-      .is_interrupt(raise_timer_interrupt),
+      .reset(reset),
+      .is_interrupt(raise_timer_interrupt || is_exception || is_mret),
       .is_jump(is_jump),
       .is_stoll(is_stoll),
       .pc(pc),
       .inst(inst)   // FETCH/DECODE pipline      
   );
 
-  //FETCH/DECODE pipeline reg
-  always_ff@(posedge clk)begin
-    if(raise_timer_interrupt)begin
-      pc_de <= 0;
-      pc_plus_de <= 0;
-    end else if(is_stoll)begin
-      pc_de <= pc_de;
-      pc_plus_de <= pc_plus_de;
-    end else if(is_jump)begin
-      pc_de <= 0;
-      pc_plus_de <= 0;
-    end else begin
-      pc_de <= pc;
-      pc_plus_de <= pc_plus;
+  // All redirects squash the prefetched younger instruction.
+  always_ff @(posedge clk) begin
+    if (reset || raise_timer_interrupt || is_exception || is_mret || is_jump) begin
+      valid_de <= 0; pc_de <= 0; pc_plus_de <= 0;
+    end else if (!is_stoll) begin
+      valid_de <= 1; pc_de <= pc; pc_plus_de <= pc_plus;
     end
   end
 
@@ -219,6 +230,7 @@ module riscv(
     is_atomic      = 0;
     is_exception   = 0;
     exception_code = NOT_DEFINED;
+    fault_value = inst;
 
     if(pc_de[1:0] != 0)begin
       is_exception = 1;
@@ -290,10 +302,12 @@ module riscv(
 
         i_slt: begin                                   
           if ($signed(a) < $signed(b)) alu_out = 1; 
+          is_write_back = 1;
         end
 
         i_sltu: begin                                  
           if ({1'b0,a} < {1'b0,b}) alu_out = 1; 
+          is_write_back = 1;
         end
 
         i_addi: begin                                  
@@ -318,11 +332,13 @@ module riscv(
 
         i_slti: begin                                  
           if ($signed(a) < $signed(simm)) alu_out = 1; 
+          is_write_back = 1;
         end
 
         i_sltiu: begin                                 
           if ({1'b0,a} < {1'b0,simm}) 
             alu_out = 1; 
+          is_write_back = 1;
         end
 
         i_lw: begin                                    // load 4bytes
@@ -366,7 +382,7 @@ module riscv(
           rmem = 5'b00011 << {alu_out[1],1'b0}; 
           is_write_back = 1; 
           is_load = 1;   
-          if(rmem == 5'b00110)begin   // miss aligned
+          if(alu_out[0])begin   // miss aligned
             is_write_back = 0; 
             is_load = 0;
             is_exception = 1;
@@ -385,7 +401,7 @@ module riscv(
           rmem = (5'b00011 << {alu_out[1],1'b0}) | 5'b10000; 
           is_write_back = 1; 
           is_load = 1; 
-          if(rmem == 5'b10110)begin     // miss aligned
+          if(alu_out[0])begin     // miss aligned
             is_write_back = 0; 
             is_load = 0;
             is_exception = 1;
@@ -413,6 +429,7 @@ module riscv(
           endcase
 
           if(alu_out == UART_TX_ADDR) begin
+            is_store = 0;
             uart_en = 1;
             uart_tx_data = store_data[7:0];
           end
@@ -429,7 +446,7 @@ module riscv(
             4'b1100: store_data = {b[15:0],16'b0};   
             default: store_data = 0;
           endcase
-          if(wmem == 4'b0110)begin                     // miss aligned
+          if(alu_out[0])begin                     // miss aligned
             is_store = 0;
             is_exception = 1;
             exception_code = (ex_order(STORE_AMO_ADDR_MISSALIGN) > ex_order(exception_code)) ? STORE_AMO_ADDR_MISSALIGN : exception_code;
@@ -535,13 +552,13 @@ module riscv(
         end
 
         i_mulh:begin
-          mul = $signed($signed(a) * $signed(b));
+          mul = $signed({{32{a[31]}}, a}) * $signed({{32{b[31]}}, b});
           alu_out = mul[63:32]; 
           is_write_back = 1;  
         end
 
         i_mulhsu:begin
-          mul = $signed($signed(a) * $signed({1'b0, b}));
+          mul = $signed({{32{a[31]}}, a}) * $signed({32'b0, b});
           alu_out = mul[63:32];
           is_write_back = 1;
         end
@@ -553,28 +570,32 @@ module riscv(
         end
 
         i_div:begin
-          alu_out = $signed($signed(a) / $signed(b));
+          if (b == 0) alu_out = 32'hffffffff;
+          else if (a == 32'h80000000 && b == 32'hffffffff) alu_out = 32'h80000000;
+          else alu_out = $signed(a) / $signed(b);
           is_write_back = 1;
         end
 
         i_divu:begin
-          alu_out = a / b;
+          alu_out = (b == 0) ? 32'hffffffff : a / b;
           is_write_back = 1;
         end
 
         i_rem:begin
-          alu_out = $signed($signed(a) % $signed(b));
+          if (b == 0) alu_out = a;
+          else if (a == 32'h80000000 && b == 32'hffffffff) alu_out = 0;
+          else alu_out = $signed(a) % $signed(b);
           is_write_back = 1;
         end
 
         i_remu:begin
-          alu_out = a % b;
+          alu_out = (b == 0) ? a : a % b;
           is_write_back = 1;
         end
 
         i_csrrw, i_csrrs, i_csrrc, i_csrrwi, i_csrrsi, i_csrrci:begin
           is_csr = 1;
-          if(curr_cpu_mode != MACHINE_MODE)begin
+          if(curr_cpu_mode != MACHINE_MODE || !csr_supported(csr))begin
             is_csr = 0;            
             is_exception = 1;
             exception_code = (ex_order(ILLEGAL_INSTRUCTION) > ex_order(exception_code)) ? ILLEGAL_INSTRUCTION : exception_code;
@@ -585,36 +606,19 @@ module riscv(
           is_mret = 1;
         end
 
-        i_amoadd, i_amoand, i_amomax, i_amomaxu, i_amomin, i_amominu, i_amomor, i_amoswap, i_amoxor, i_sc, i_lr:begin
-          is_atomic = 1;  
+        i_amoadd, i_amoand, i_amomax, i_amomaxu, i_amomin, i_amominu,
+        i_amomor, i_amoswap, i_amoxor, i_sc, i_lr: begin
+          is_atomic = 1;
           mem_addr = {2'b0, a[31:2]};
-          if(a[1:0] != 2'b00)begin    // miss align
-            is_atomic = 0;
+          wmem = 4'b1111;
+          if (a[1:0] != 0) begin
             is_exception = 1;
-            exception_code = (ex_order(STORE_AMO_ADDR_MISSALIGN) > ex_order(exception_code)) ? STORE_AMO_ADDR_MISSALIGN : exception_code;
-          end 
+            exception_code = i_lr ? LOAD_ADDR_MISSALIGNED : STORE_AMO_ADDR_MISSALIGN;
+            fault_value = a;
+          end
+
         end
-                               //mem[x[rs1]]   x[rs2]
-        i_amoadd: store_data = mem_out + b;
-                               //mem[x[rs1]]   x[rs2]     
-        i_amoand: store_data = mem_out & b;
-          
-        i_amomax: store_data = ($signed(mem_out) > $signed(b)) ? mem_out : b;
-        
-        i_amomaxu: store_data = ({1'b0, mem_out} > {1'b0, b}) ? mem_out : b;
-        
-        i_amomin: store_data = ($signed(mem_out) > $signed(b)) ? b : mem_out;
-        
-        i_amominu: store_data = ({1'b0, mem_out} > {1'b0, b}) ? b : mem_out;
-        
-        i_amomor: store_data = mem_out | b;
-          
-        i_amoswap: store_data = b;
-       
-        i_amoxor: store_data = mem_out ^ b;
-        
-        i_sc: if(reservation_reg == a) store_data = b; 
-          
+
         i_ecall:begin
           is_exception = 1;
           if(curr_cpu_mode == MACHINE_MODE)
@@ -628,23 +632,73 @@ module riscv(
           exception_code = (ex_order(BREAKPOINT) > ex_order(exception_code)) ? BREAKPOINT : exception_code;
         end
 
-        default:;
+        i_fence, i_fencei: begin end
+        default: begin is_exception = 1; exception_code = ILLEGAL_INSTRUCTION; end
       endcase
     end
 
+
+    if (!is_exception && (is_load || is_store) && !timer_mmio &&
+        (alu_out < 32'h4000 || alu_out >= 32'h20000)) begin
+      is_exception = 1;
+      exception_code = is_store ? STORE_AMO_ACCESS_FAULT : LOAD_ACCESS_FAULT;
+      fault_value = alu_out;
+    end
+    if (!is_exception && is_atomic && (a < 32'h4000 || a >= 32'h20000)) begin
+      is_exception = 1;
+      exception_code = i_lr ? LOAD_ACCESS_FAULT : STORE_AMO_ACCESS_FAULT;
+      fault_value = a;
+    end
+    if (!is_exception && is_jump && jump_addr[1:0] != 0) begin
+      is_exception = 1; exception_code = INSTRUCTION_ADDR_MISSALIGN;
+      fault_value = jump_addr;
+    end
+    if (pc_de[31:14] != 0 || pc_de[1:0] != 0) begin
+      is_exception = 1;
+      exception_code = (pc_de[1:0] != 0) ? INSTRUCTION_ADDR_MISSALIGN : INSTRUCTION_ACCESS_FAULT;
+      fault_value = pc_de;
+    end
+    if (is_exception && (exception_code == LOAD_ADDR_MISSALIGNED ||
+        exception_code == STORE_AMO_ADDR_MISSALIGN)) fault_value = is_atomic ? a : alu_out;
+    if (reset || !valid_de) begin
+      is_exception = 0;
+      exception_code = NOT_DEFINED;
+    end
+    if (reset || is_exception || !valid_de) begin
+      is_write_back = 0; is_store = 0; is_load = 0; is_atomic = 0;
+      is_csr = 0; is_mret = 0; is_jump = 0;
+      wmem = 0; rmem = 0; uart_en = 0; uart_tx_data = 0;
+    end
   end
 
   wire [31:0] mem_out;
 
   // store/load
-  dmem dmem0(
+  dmem #(.MEM_FILE(DMEM_FILE)) dmem0(
       .clk(clk),
-      .is_store(is_store | is_atomic),
-      .is_load(is_load | is_atomic),
+      .is_store(ram_write),
+      .is_load(ram_read),
       .mem_addr(mem_addr),
-      .store_data(store_data),
+      .wmem(wmem),
+      .store_data(is_atomic ? atomic_store_data : store_data),
       .load_data(mem_out)
   );
+
+  // Keep AMO data selection separate from address/control generation.
+  reg [31:0] atomic_store_data;
+  always_comb begin
+          case (1'b1)
+            i_amoadd: atomic_store_data = mem_out + b;
+            i_amoand: atomic_store_data = mem_out & b;
+            i_amomax: atomic_store_data = ($signed(mem_out) > $signed(b)) ? mem_out : b;
+            i_amomaxu: atomic_store_data = (mem_out > b) ? mem_out : b;
+            i_amomin: atomic_store_data = ($signed(mem_out) < $signed(b)) ? mem_out : b;
+            i_amominu: atomic_store_data = (mem_out < b) ? mem_out : b;
+            i_amomor: atomic_store_data = mem_out | b;
+            i_amoxor: atomic_store_data = mem_out ^ b;
+            default: atomic_store_data = b;
+          endcase
+  end
 
   reg [31:0] load_data;
 
@@ -672,10 +726,11 @@ module riscv(
     endcase
   end
 
-  wire raise_timer_interrupt = (mtimecmp <= mtime) & !csr_reg.mip.mtip & csr_reg.mie.mtie & csr_reg.mstatus.mie ? 1: 0;
+  wire raise_timer_interrupt = !reset && !is_exception && !is_csr && !is_mret && valid_de && (mtimecmp <= mtime) & !csr_reg.mip.mtip & csr_reg.mie.mtie & csr_reg.mstatus.mie ? 1: 0;
                                                   //                    enable timer interrupt   emable interrupt
   reg [63:0] mtime = 0;
   reg [63:0] mtimecmp = 0;
+  reg reservation_valid = 0;
   reg [31:0] reservation_reg = 0;   // for sc/lr operation
 
   // store
@@ -704,6 +759,7 @@ module riscv(
   always_ff @ (posedge clk) begin
     if(reset)begin
       curr_cpu_mode <= MACHINE_MODE; // machine mode
+      csr_reg <= 0;
     end else if(is_exception)begin
         curr_cpu_mode                 <= MACHINE_MODE;
         csr_reg.mstatus.mpp           <= curr_cpu_mode;
@@ -711,8 +767,8 @@ module riscv(
         csr_reg.mstatus.mpie          <= csr_reg.mstatus.mie; 
         csr_reg.mcause.interrupt      <= 0;
         csr_reg.mcause.exception_code <= exception_code;
-        csr_reg.mepc                  <= is_jump ? jump_addr : pc;
-        csr_reg.mtval                 <= inst;
+        csr_reg.mepc <= pc_de;
+        csr_reg.mtval <= fault_value;
     end
     else if(raise_timer_interrupt) begin  
       curr_cpu_mode            <= MACHINE_MODE;
@@ -720,7 +776,7 @@ module riscv(
       csr_reg.mstatus.mie      <= 0;   // nested interrupt is not supported.
       csr_reg.mstatus.mpie     <= csr_reg.mstatus.mie; 
       csr_reg.mcause.interrupt <= 1;
-      if(csr_reg.mtvec.mode == 0) csr_reg.mcause.exception_code <= MACHINE_TIMER_INTERRUPT;
+      csr_reg.mcause.exception_code <= MACHINE_TIMER_INTERRUPT;
       csr_reg.mepc             <= is_jump ? jump_addr : pc;
       csr_reg.mtval            <= 0; 
       csr_reg.mip.mtip         <= 1;    
@@ -967,6 +1023,11 @@ module riscv(
 
   // write back
   always_ff @ (posedge clk) begin
+    if (reset) begin
+      reservation_reg <= 0;
+      reservation_valid <= 0;
+    end else if (!is_exception) begin
+    if (is_store || (is_atomic && !i_lr)) reservation_valid <= 0;
     if (is_write_back && (rd != 0)) begin   // rd = 0 is zero register, so cannot write back.
       regfile[rd] <= write_back_data;                 
     end else if(is_csr)begin
@@ -1007,18 +1068,17 @@ module riscv(
       case(1'b1)
         i_amoadd, i_amoand, i_amomax, i_amomaxu, i_amomin, i_amominu, i_amomor, i_amoswap, i_amoxor:  
           if(rd != 0) regfile[rd] <= mem_out; 
-        i_sc:begin                   // x[rs1]
-          if(reservation_reg == a)
-            if(rd != 0) regfile[rd] <= 0;         
-          else             // x[rd]
-            if(rd != 0) regfile[rd] <= 1;       
+        i_sc: begin
+          if (rd != 0) regfile[rd] <= (reservation_valid && reservation_reg == a) ? 0 : 1;
         end
         i_lr:begin
           reservation_reg <= a;
+          reservation_valid <= 1;
           if(rd != 0) regfile[rd] <= mem_out;
         end                          // x[rs1]
         default:;
       endcase
+    end
     end
   end
 

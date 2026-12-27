@@ -13,8 +13,7 @@ module tb;
     end
     
     initial begin
-        SYSRST = 0; #(SYSSTEP *10);
-        SYSRST = 1; #(SYSSTEP);
+        SYSRST = 1; #(SYSSTEP *10);
         SYSRST = 0;
     end
     

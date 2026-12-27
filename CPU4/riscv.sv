@@ -1,17 +1,29 @@
 `default_nettype none
 `include "define.sv"
 
-module riscv(
+module riscv #(
+    parameter IMEM_FILE = "/home/ttt/Desktop/riscv/RISCV/RISCV.srcs/sources_1/new/soft/code.hex",
+    parameter DMEM_FILE = "/home/ttt/Desktop/riscv/RISCV/RISCV.srcs/sources_1/new/soft/data.hex"
+)(
       clk,
       reset,
       uart_en,
-      uart_tx_data
+      uart_tx_data,
+      trap,
+      trap_cause
     );
 
     input wire clk;             // clock 
     input wire reset;           // reset
     output reg uart_en;
     output reg [7:0] uart_tx_data;
+    output reg trap;
+    output reg [3:0] trap_cause;
+    reg fault;
+    reg [3:0] fault_cause;
+    // Valid bits distinguish pipeline bubbles from illegal instructions.
+    reg valid_de;
+    wire valid_ex = valid_de;
     
     reg [31:0] pc;        
     reg [31:0] jump_addr;
@@ -23,32 +35,40 @@ module riscv(
     
     // pc
     always_ff @ (posedge clk) begin
-        if (reset) pc <= 0;
-        else if(is_stoll) pc <= pc;
-        else       pc <= next_pc;
+        if (reset) begin
+            pc <= 0;
+            trap <= 0;
+            trap_cause <= 0;
+        end else if (!trap) begin
+            if (fault) begin
+                pc <= pc_ex;
+                trap <= 1;
+                trap_cause <= fault_cause;
+            end else if (!is_stoll) pc <= next_pc;
+        end
     end
    
     // fetch 
-    imem imem0(
+    imem #(.MEM_FILE(IMEM_FILE)) imem0(
         .clk(clk),
+        .reset(reset || trap || fault),
         .is_jump(is_jump),
         .is_stoll(is_stoll),
         .pc(pc),
         .inst(inst)   // FETCH/DECODE pipline      
     );
 
-    //FETCH/DECODE pipeline reg
-    always_ff@(posedge clk)begin
-      if(is_stoll)begin
-        pc_de <= pc_de;
-        pc_plus_de <= pc_plus_de;
-      end else if(is_jump)begin
-        pc_de <= 0;
-        pc_plus_de <= 0;
-      end else begin
-        pc_de <= pc;
-        pc_plus_de <= pc_plus;
-      end
+    // FETCH/DECODE metadata follows the synchronous instruction memory.
+    always_ff @(posedge clk) begin
+        if (reset || trap || fault || is_jump) begin
+            valid_de <= 0;
+            pc_de <= 0;
+            pc_plus_de <= 0;
+        end else if (!is_stoll) begin
+            valid_de <= 1;
+            pc_de <= pc;
+            pc_plus_de <= pc_plus;
+        end
     end
 
     reg [31:0] inst;
@@ -64,7 +84,6 @@ module riscv(
     reg [31:0]  uimm; 
     reg [31:0]  stimm; 
 
-    reg [4:0]  rd;
 
     reg i_auipc ;
     reg i_lui   ;
@@ -240,6 +259,8 @@ module riscv(
         is_store = 0;
         is_jump = 0;
         is_stoll = 0;
+        fault = 0;
+        fault_cause = 0;
         store_data = b;     
         pc_ex = pc_de;
         pc_plus_ex = pc_plus_de;                               
@@ -302,10 +323,12 @@ module riscv(
 
             i_slt: begin                                   // slt
               if ($signed(a) < $signed(b)) alu_out = 1; 
+              is_write_back = 1;
             end
 
             i_sltu: begin                                  // sltu
               if ({1'b0,a} < {1'b0,b}) alu_out = 1; 
+              is_write_back = 1;
             end
 
             i_addi: begin                                  // addi
@@ -330,11 +353,13 @@ module riscv(
 
             i_slti: begin                                  // slti
               if ($signed(a) < $signed(simm)) alu_out = 1; 
+              is_write_back = 1;
             end
 
             i_sltiu: begin                                 // sltiu
               if ({1'b0,a} < {1'b0,simm}) 
                 alu_out = 1; 
+              is_write_back = 1;
                 end
 
             i_lw: begin                                    // load 4bytes
@@ -391,6 +416,7 @@ module riscv(
               endcase
               
               if(alu_out == UART_TX_ADDR) begin
+                   is_store = 0; // UART is not RAM.
                    uart_en = 1;
                    uart_tx_data = store_data[7:0];
               end
@@ -495,14 +521,14 @@ module riscv(
             end
             
             i_mulh: begin
-                mul = $signed($signed(a) * $signed(b));
+                mul = $signed({{32{a[31]}}, a}) * $signed({{32{b[31]}}, b});
                 alu_out = mul[63:32]; 
                 is_write_back = 1;
                 
             end
             
             i_mulhsu: begin
-                mul = $signed($signed(a) * $signed({1'b0, b}));
+                mul = $signed({{32{a[31]}}, a}) * $signed({32'b0, b});
                 alu_out = mul[63:32];
                 is_write_back = 1;
             end
@@ -514,36 +540,81 @@ module riscv(
             end
             
             i_div: begin
-                alu_out = $signed($signed(a) / $signed(b));
+                if (b == 0) alu_out = 32'hffffffff;
+                else if (a == 32'h80000000 && b == 32'hffffffff)
+                    alu_out = 32'h80000000;
+                else alu_out = $signed(a) / $signed(b);
                 is_write_back = 1;
             end
             
             i_divu: begin
-                alu_out = a / b;
+                alu_out = (b == 0) ? 32'hffffffff : a / b;
                 is_write_back = 1;
             end
             
             i_rem: begin
-                alu_out = $signed($signed(a) % $signed(b));
+                if (b == 0) alu_out = a;
+                else if (a == 32'h80000000 && b == 32'hffffffff)
+                    alu_out = 0;
+                else alu_out = $signed(a) % $signed(b);
                 is_write_back = 1;
             end
             
             i_remu: begin
-                alu_out = a % b;
+                alu_out = (b == 0) ? a : a % b;
                 is_write_back = 1;
             end
-            default:;
- 
+            i_fence, i_fencei: begin end
+            i_ecall: begin fault = 1; fault_cause = 11; end
+            i_ebreak: begin fault = 1; fault_cause = 3; end
+            // Includes CSR instructions: Zicsr is not implemented by this core.
+            default: begin fault = 1; fault_cause = 2; end
         endcase
+
+        // Reject misaligned accesses instead of silently rounding the address down.
+        if ((is_load || is_store) &&
+            (((i_lh || i_lhu || i_sh) && alu_out[0]) ||
+             ((i_lw || i_sw) && (alu_out[1:0] != 0)))) begin
+            fault = 1;
+            fault_cause = is_store ? 6 : 4;
+        end else if ((is_load || is_store) && (alu_out[31:17] != 0)) begin
+            fault = 1;
+            fault_cause = is_store ? 7 : 5;
+        end
+        if (is_jump && (jump_addr[1:0] != 0)) begin
+            fault = 1;
+            fault_cause = 0;
+        end
+        if ((pc_ex[31:14] != 0) || (pc_ex[1:0] != 0)) begin
+            fault = 1;
+            fault_cause = (pc_ex[1:0] != 0) ? 0 : 1;
+        end
+
+        // No architectural side effects during reset, after a halt, or on a fault.
+        if (!valid_ex) begin
+            fault = 0;
+            fault_cause = 0;
+        end
+        if (reset || trap || fault || !valid_ex) begin
+            is_write_back = 0;
+            is_store = 0;
+            is_load = 0;
+            rmem = 0;
+            wmem = 0;
+            is_jump = 0;
+            uart_en = 0;
+            uart_tx_data = 0;
+        end
     end
     
     // MEM STAGE
     wire [31:0] mem_out;
     reg [31:0] load_data;
 
-    dmem dmem0(
+    dmem #(.MEM_FILE(DMEM_FILE)) dmem0(
         .clk(clk),
         .is_store(is_store),
+        .wmem(wmem),
         .is_load(is_load),
         .mem_addr(mem_addr),
         .store_data(store_data),
@@ -578,7 +649,7 @@ module riscv(
     wire [31:0] write_back_data = is_load ? load_data : alu_out;
 
     always_ff @ (posedge clk) begin
-        if (is_write_back && (rd != 0)) begin                 // rd_de = 0 is zero register, so cannot write back.
+        if (!reset && !trap && !fault && is_write_back && (rd != 0)) begin                 // rd_de = 0 is zero register, so cannot write back.
             regfile[rd] <= write_back_data;                 
         end
     end
