@@ -21,3 +21,10 @@ b = (!is_load_mem & is_write_back_mem & (rd_mem == rs2_ex)) ? alu_out_mem : (is_
 　　　　　　　　　1サイクル後にロード命令を使用する場合は、ストールさせる。　　　
 is_stoll = (is_load_mem & ((rd_mem == rs1_ex) | (rd_mem == rs2_ex)));
 ```
+
+
+UARTは `define.sv` の `UART_TX_ADDR`（`0x20000010`）への `SB` に対応します。
+同アドレスへのロードや `SH` / `SW` はアクセス異常として扱います。
+ロード依存判定に使う `uses_rs1` / `uses_rs2` はパイプライン構造体で保持し、
+即値をレジスタ番号と誤認して不要なストールを起こすことを防ぎます。
+`CPU8/tests/run.sh` でUARTのアクセス種別と不要なストールの抑止を含めて検証できます。

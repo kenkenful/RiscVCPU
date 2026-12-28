@@ -1,65 +1,49 @@
 #include <stdint.h>
 
-#define MTVEC_VECTORED_MODE 0x1U
-
-extern void Schedule(void);
-extern int  switch_context(unsigned long *next_sp, unsigned long* sp);
-extern void load_context(unsigned long *sp);
-
 extern void EnableTimer(void);
 extern void EnableInt(void);
 extern void DisableInt(void);
-extern void spend_time(void);
 extern void trap_vectors(void);
 extern void SetTrapVectors(unsigned long);
 
-int Timer(void);
+static volatile uint32_t * const mtime = (volatile uint32_t *)0x20000020;
+static volatile uint32_t * const mtimecmp = (volatile uint32_t *)0x20000040;
+volatile uint32_t fib_result;
+volatile uint32_t timer_count;
 
-int fib(int n);
-int add(int a, int b);
-
-volatile unsigned long * const mtime    = ((unsigned long *)0x20000020);
-volatile unsigned long * const mtimecmp = ((unsigned long *)0x20000040);
-
-int main() {
-    //*mtime = 100;
-    //SetTrapVectors((unsigned long)trap_vectors + MTVEC_VECTORED_MODE);
-
-    //*mtimecmp = *mtime + 1000;
-    //EnableTimer();
-    //EnableInt();
-
-    int num = fib(10);    
- 
-    //DisableInt();
-
-    //fib(15);
-   // uint32_t value;
-   // __asm__ __volatile__("csrr %0, mtime" : "=r"(value));
-   // __asm__ __volatile__("csrr %0, mtimecmp" : "=r"(value));
-
-    //*(volatile unsigned int* ) 0x3fff = 0x22;
-    //int num = fib(10);
-    //int num = add(11, 15);
-    //unsigned char num = *(volatile unsigned char*)0x100;
-    //volatile unsigned char num = *(volatile unsigned char*)0x100;
-    //*(volatile unsigned char*)(0x20020) = (unsigned char)num;
-    //for(;;) {}
-    return 0xff;
-}   
-
-int add(int a, int b){
-    return a + b;
+static uint64_t read_time(void)
+{
+    uint32_t hi, lo, again;
+    do { hi = mtime[1]; lo = mtime[0]; again = mtime[1]; } while (hi != again);
+    return ((uint64_t)hi << 32) | lo;
 }
-
-int fib(int n) {
-    if(n <= 1) return 1;
+static void set_compare(uint64_t value)
+{
+    mtimecmp[0] = UINT32_MAX;
+    mtimecmp[1] = (uint32_t)(value >> 32);
+    mtimecmp[0] = (uint32_t)value;
+}
+__attribute__((noinline)) int fib(int n)
+{
+    if (n <= 1) return 1;
     return fib(n-1) + fib(n-2);
 }
-
 int Timer(void)
 {
-    *mtimecmp = *mtime + 379;
-    return fib(3);    
-
+    set_compare(read_time() + 1000);
+    timer_count++;
+    return fib(3);
+}
+int main(void)
+{
+    DisableInt();
+    mtime[0] = 100;
+    mtime[1] = 0;
+    SetTrapVectors((unsigned long)trap_vectors | 1U);
+    set_compare(read_time() + 1000);
+    EnableTimer();
+    EnableInt();
+    fib_result = fib(10);
+    DisableInt();
+    return fib_result == 89 ? 0xff : 0;
 }

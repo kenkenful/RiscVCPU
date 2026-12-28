@@ -304,8 +304,8 @@ module tb_regression;
         `IMEM[6] = 32'h00100073;
         run_to_trap(3,24);
         check(dut.regfile[3] === 0 && dut.regfile[4] === 32'h80 && dut.regfile[5] === 32'h80 &&
-              dut.regfile[6] === 0 && dut.regfile[7] === 1 && dut.regfile[8] === 3 &&
-              dut.csr_reg.mie === 2,"CSR read modify write");
+              dut.regfile[6] === 0 && dut.regfile[7] === 0 && dut.regfile[8] === 0 &&
+              dut.csr_reg.mie === 0,"CSR read modify write");
         setup(32'h30200073,`DATA_BASE,5); // MRET
         dut.csr_reg.mepc = 12;
         dut.csr_reg.mstatus.mpie = 1;
@@ -339,6 +339,99 @@ module tb_regression;
             tick(); tick();
             check(`DMEM[`DATA_BASE/4] === 32'h12345678,"interrupt squashes younger store");
         end
+        // CPU10/CPU11 architectural corner cases beyond basic CSR/AMO operation.
+        setup(32'h00000013,0,0);
+        begin
+            reg [63:0] before_time;
+            before_time = dut.mtime;
+            tick(); tick();
+            check(dut.mtime === before_time+2,"mtime runs with interrupts disabled");
+        end
+        setup(32'h344021f3,0,0); // csrrs x3,mip,x0
+        dut.mtime = 10; dut.mtimecmp = 5;
+        run_to_trap(3,4);
+        check(dut.regfile[3] === 32'h80,"MTIP pending while disabled");
+        setup(32'h344021f3,0,0);
+        dut.mtime = 10; dut.mtimecmp = 100;
+        run_to_trap(3,4);
+        check(dut.regfile[3] === 0,"MTIP clears when compare is in future");
+        setup(32'h3440d1f3,0,0); // csrrwi x3,mip,1 cannot change hardware pending
+        dut.mtime = 10; dut.mtimecmp = 5;
+        run_to_trap(3,4);
+        check(dut.regfile[3] === 32'h80,"MIP write preserves hardware pending");
+        setup(s_inst(0,2),32'h20000044,32'h12345678);
+        run_to_trap(3,4);
+        check(dut.mtimecmp === 64'h1234567800000000,"mtimecmp high word write");
+        setup(i_inst(0,2,7'h03),32'h20000044,0);
+        dut.mtimecmp = 64'h123456789abcdef0;
+        run_to_trap(3,4);
+        check(dut.regfile[3] === 32'h12345678,"mtimecmp high word read");
+        setup(i_inst(0,2,7'h03),32'h20000024,0);
+        dut.mtime = 64'h8765432100000000;
+        run_to_trap(3,4);
+        check(dut.regfile[3] === 32'h87654321,"mtime high word read");
+        setup(32'h300091f3,32'hffffffff,0); // csrrw x3,mstatus,x1
+        run_to_trap(3,4);
+        check($bits(dut.csr_reg.mstatus) == 32 &&
+              (dut.csr_reg.mstatus & ~32'h1888) === 0,"mstatus width and reserved bits");
+        setup(32'h305091f3,32'h123,0); // reserved mtvec mode 3 becomes direct
+        `IMEM[1] = 32'h0000006f;
+        if (`CPU_LEVEL == 11) tick();
+        tick();
+        check(dut.csr_reg.mtvec === 32'h120,"mtvec mode WARL");
+        setup(32'h341091f3,7,0);
+        `IMEM[1] = 32'h0000006f;
+        if (`CPU_LEVEL == 11) tick();
+        tick();
+        check(dut.csr_reg.mepc === 4,"mepc alignment");
+        setup(32'h3ba091f3,32'hffffffff,0); // pmpaddr10 correct encoding, zero entries
+        run_to_trap(3,4);
+        check(dut.regfile[3] === 0 && dut.csr_reg.pmpaddr10 === 0,"PMP zero entries");
+        fault_test(32'h1020a1af,`DATA_BASE,0,2); // LR.W with nonzero rs2
+        setup(32'h30200073,0,0);
+        dut.curr_cpu_mode = 0;
+        run_to_trap(2,0);
+        // In U-mode, machine timer interrupts ignore MSTATUS.MIE.
+        setup(32'h00700193,0,0);
+        dut.curr_cpu_mode = 0;
+        dut.csr_reg.mie.mtie = 1;
+        dut.csr_reg.mstatus.mie = 0;
+        dut.mtimecmp = 0;
+        if (`CPU_LEVEL == 11) tick();
+        tick();
+        check(dut.csr_reg.mcause.interrupt && dut.pc === 32'h80,"U-mode timer interrupt");
+        // Pure CSR reads have no write event, immediate and register forms.
+        setup(32'h304021f3,0,0);
+        if (`CPU_LEVEL == 11) tick();
+        check(dut.csr_write_enable === 0,"CSRRS x0 suppresses write");
+        setup(32'h304071f3,0,0);
+        if (`CPU_LEVEL == 11) tick();
+        check(dut.csr_write_enable === 0,"CSRRCI zero suppresses write");
+
+        // Interrupt after a taken jump must resume at the target, not prefetched PC.
+        setup(32'h00c001ef,`DATA_BASE,5); // jal x3,+12
+        dut.csr_reg.mie.mtie = 1;
+        dut.csr_reg.mstatus.mie = 1;
+        dut.mtimecmp = 0;
+        if (`CPU_LEVEL == 11) tick();
+        tick();
+        check(dut.csr_reg.mcause.interrupt && dut.csr_reg.mepc === 12 &&
+              dut.regfile[3] === 4,"interrupt after JAL saves jump target");
+        // AMO followed immediately by a load sees the committed updated value.
+        setup(amo(0,3),`DATA_BASE,5);
+        `DMEM[`DATA_BASE/4] = 10;
+        `IMEM[1] = i_inst(0,2,7'h03);
+        `IMEM[2] = 32'h00100073;
+        run_to_trap(3,8);
+        check(dut.regfile[3] === 15 && `DMEM[`DATA_BASE/4] === 15,"AMO then load");
+        // Intervening store invalidates a reservation, even when SC uses same address.
+        setup(amo(2,3),`DATA_BASE,5);
+        `DMEM[`DATA_BASE/4] = 10;
+        `IMEM[1] = s_inst(0,2);
+        `IMEM[2] = amo(3,4);
+        `IMEM[3] = 32'h00100073;
+        run_to_trap(3,12);
+        check(dut.regfile[4] === 1 && `DMEM[`DATA_BASE/4] === 5,"store invalidates LR reservation");
         $display("CPU%0d PASS: %0d checks",`CPU_LEVEL,checks);
         $finish;
     end

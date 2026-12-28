@@ -250,6 +250,8 @@ typedef struct packed{
     reg i_amomor;  
     reg i_amoswap; 
     reg i_amoxor;  
+    reg uses_rs1;
+    reg uses_rs2;
 }de_ex_pipeline_reg;
 
 `endif

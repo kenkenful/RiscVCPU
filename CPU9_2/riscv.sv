@@ -1,8 +1,6 @@
 `default_nettype none
 `include "define.sv"
 
-`define UART_TX_ADDR 32'h20020
-
 module riscv #(
     parameter MEM_FILE = "/home/ttt/Desktop/riscv/RISCV/RISCV.srcs/sources_1/new/soft/test.hex"
 )(
@@ -46,16 +44,16 @@ module riscv #(
             if (drain == 1) trap <= 1;
         end else if (!trap) begin
             if (fault) begin pc <= pc_ex; trap_cause <= fault_cause; drain <= 2; end
-            else if (!(is_stoll || is_stoll_j)) pc <= next_pc;
+            else if (fence_redirect || !(is_stoll || is_stoll_j)) pc <= next_pc;
         end
     end
 
     // fetch 
     mem #(.MEM_FILE(MEM_FILE)) mem0(
         .clk(clk),
-        .reset(reset || stopping || fault),
+        .reset(reset),
         .is_jump(is_jump),
-        .is_stoll(is_stoll | is_stoll_j),
+        .is_stoll((is_stoll || is_stoll_j) && !fence_redirect),
         .pc(pc),
         .inst(inst),                // FETCH/DECODE pipline     
         .is_store(is_store_mem && !reset && !trap),
@@ -70,7 +68,7 @@ module riscv #(
     always_ff @(posedge clk) begin
         if (reset || stopping || fault) begin
             valid_de <= 0; pc_de <= 0; pc_plus_de <= 0;
-        end else if (!(is_stoll || is_stoll_j)) begin
+        end else if (fence_redirect || !(is_stoll || is_stoll_j)) begin
             valid_de <= !is_jump;
             pc_de <= is_jump ? 0 : pc;
             pc_plus_de <= is_jump ? 0 : pc_plus;
@@ -110,6 +108,8 @@ module riscv #(
     reg is_write_back_de;
     reg [31:0] alu_out_de;       
 
+    reg j_uses_rs1;
+    reg j_uses_rs2;
 
     always_comb begin
       de = '0;
@@ -133,6 +133,9 @@ module riscv #(
       jump_addr        = 0;
       is_write_back_de = 0; 
       alu_out_de       = 0;       
+
+      j_uses_rs1 = 0;
+      j_uses_rs2 = 0;
 
       // forwarding 
       a_de = (rs1_de == 0) ? 0 : (is_write_back_wb & (rd_wb == rs1_de)) ? write_back_data : regfile[rs1_de]; 
@@ -195,6 +198,15 @@ module riscv #(
       de.i_remu   = (opcode == 7'b0110011) & (funct3 == 3'b111) & (funct7 == 7'b0000001);
 
 
+      case (opcode)
+        7'h67, 7'h63, 7'h03, 7'h23, 7'h13, 7'h33: de.uses_rs1 = 1;
+        default: de.uses_rs1 = 0;
+      endcase
+      case (opcode)
+        7'h63, 7'h23, 7'h33: de.uses_rs2 = 1;
+        default: de.uses_rs2 = 0;
+      endcase
+
       a_j = (rs1_de == 0) ? 0 : (!is_load_ex & is_write_back_ex & (rd_ex == rs1_de)) ? alu_out_ex : 
                                 (!is_load_mem & is_write_back_mem & (rd_mem == rs1_de)) ? alu_out_mem : 
                                 (is_write_back_wb & (rd_wb == rs1_de)) ? write_back_data : regfile[rs1_de]; 
@@ -203,10 +215,17 @@ module riscv #(
                                 (!is_load_mem & is_write_back_mem & (rd_mem == rs2_de)) ? alu_out_mem :
                                 (is_write_back_wb & (rd_wb == rs2_de)) ? write_back_data : regfile[rs2_de];  
 
-      is_stoll_j  = ((de.i_beq | de.i_bne | de.i_blt | de.i_bge | de.i_bltu | de.i_bgeu) & is_load_ex & ((rd_ex == rs1_de) | (rd_ex == rs2_de)))  |
-                    ((de.i_beq | de.i_bne | de.i_blt | de.i_bge | de.i_bltu | de.i_bgeu) & is_load_mem & ((rd_mem == rs1_de) | (rd_mem == rs2_de))) |
-                    (de.i_jalr & is_load_ex & (rd_ex == rs1_de)) |
-                    (de.i_jalr & is_load_mem & (rd_mem == rs1_de)); 
+      //is_stoll_j  = ((de.i_beq | de.i_bne | de.i_blt | de.i_bge | de.i_bltu | de.i_bgeu) & is_load_ex & ((rd_ex == rs1_de) | (rd_ex == rs2_de)))  |
+        //            ((de.i_beq | de.i_bne | de.i_blt | de.i_bge | de.i_bltu | de.i_bgeu) & is_load_mem & ((rd_mem == rs1_de) | (rd_mem == rs2_de))) |
+          //          (de.i_jalr & is_load_ex & (rd_ex == rs1_de)) |
+            //        (de.i_jalr & is_load_mem & (rd_mem == rs1_de));
+
+      j_uses_rs1 = de.i_beq | de.i_bne | de.i_blt | de.i_bge | de.i_bltu | de.i_bgeu | de.i_jalr;
+      j_uses_rs2 = de.i_beq | de.i_bne | de.i_blt | de.i_bge | de.i_bltu | de.i_bgeu;
+
+      is_stoll_j = valid_de && (
+        (valid_ex && is_load_ex && (rd_ex != 0) && ((j_uses_rs1 && rd_ex == rs1_de) || (j_uses_rs2 && rd_ex == rs2_de))) ||
+        (is_load_mem && (rd_mem != 0) && ((j_uses_rs1 && rd_mem == rs1_de) || (j_uses_rs2 && rd_mem == rs2_de))));
 
       case(1'b1)
         de.i_beq: begin                                   
@@ -267,10 +286,14 @@ module riscv #(
         end
 
       endcase
-      if (fence_redirect) begin is_jump = 1; jump_addr = pc_plus_ex; end
       branch_bad_de = is_jump && (jump_addr[1:0] != 0);
       if (reset || stopping || fault || !valid_de || is_stoll || is_stoll_j || branch_bad_de)
           is_jump = 0;
+      if (fence_redirect && !reset && !fault) begin
+          is_jump = 1;
+          jump_addr = pc_plus_ex;
+          branch_bad_de = 0;
+      end
 
     end
 
@@ -368,7 +391,9 @@ module riscv #(
     reg is_write_back_reg;
     reg [31:0] alu_out_reg;
 
-    always_comb begin                                      
+    reg is_mmio_ex;
+
+    always_comb begin
         fault = 0;
         fault_cause = 0;
         alu_out_ex = 0;                                             
@@ -384,12 +409,15 @@ module riscv #(
         is_store_ex = 0;
         store_data_ex = 0;
 
+        is_mmio_ex = 0;
+
+
         // forwarding 
         a = (rs1_ex == 0) ? 0 : (!is_load_mem & is_write_back_mem & (rd_mem == rs1_ex)) ? alu_out_mem : (is_write_back_wb & (rd_wb == rs1_ex)) ? write_back_data : a_ex;
         b = (rs2_ex == 0) ? 0 : (!is_load_mem & is_write_back_mem & (rd_mem == rs2_ex)) ? alu_out_mem : (is_write_back_wb & (rd_wb == rs2_ex)) ? write_back_data : b_ex;
         
         // stoll
-        is_stoll = valid_ex && is_load_mem && (rd_mem != 0) && ((rd_mem == rs1_ex) || (rd_mem == rs2_ex));
+        is_stoll = valid_ex && is_load_mem && (rd_mem != 0) && ((ex.uses_rs1 && rd_mem == rs1_ex) || (ex.uses_rs2 && rd_mem == rs2_ex));
 
         case (1'b1)
             ex.i_add: begin                                   
@@ -542,7 +570,7 @@ module riscv #(
                 default: store_data_ex = 0;
               endcase
 
-              if(alu_out_ex == `UART_TX_ADDR) begin
+              if(alu_out_ex == UART_TX_ADDR) begin
                    is_store_ex = 0;
                    uart_en = 1'b1;
                    uart_tx_data = store_data_ex[7:0];
@@ -700,15 +728,19 @@ module riscv #(
         endcase
 
         // Reject misaligned accesses instead of silently rounding the address down.
+        // Only SB to the UART transmit register is supported MMIO.
+        is_mmio_ex = ex.i_sb && (alu_out_ex == UART_TX_ADDR);
+
         if ((is_load_ex || is_store_ex) &&
             (((ex.i_lh || ex.i_lhu || ex.i_sh) && alu_out_ex[0]) ||
              ((ex.i_lw || ex.i_sw) && (alu_out_ex[1:0] != 0)))) begin
             fault = 1;
             fault_cause = is_store_ex ? 6 : 4;
-        end else if ((is_load_ex || is_store_ex) && (alu_out_ex[31:14] != 0)) begin
+        end else if ((is_load_ex || is_store_ex) && !is_mmio_ex && (alu_out_ex[31:14] != 0)) begin
             fault = 1;
             fault_cause = is_store_ex ? 7 : 5;
         end
+
         if (branch_bad_ex) begin
             fault = 1;
             fault_cause = 0;

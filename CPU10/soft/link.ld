@@ -9,11 +9,10 @@ MEMORY {
 
 SECTIONS
 { 
-  .text : { *(.text) } > ROM
-  .rodata : { *(.rodata) } > RAM
-  .data : { *(.data) } > RAM
+  .text : { *(.text .text.*) } > ROM
+  .rodata : { *(.rodata .rodata.*) } > RAM
+  .data : { *(.data .data.* .sdata .sdata.*) } > RAM
   . = ALIGN(4);
   __bss_start = .;
-  .bss : {*(.bss)} > RAM
-  __bss_end = .;
+  .bss : { __bss_start = .; *(.bss .bss.* .sbss .sbss.*) *(COMMON) . = ALIGN(4); __bss_end = .; } > RAM
 }

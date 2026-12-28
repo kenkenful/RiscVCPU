@@ -33,9 +33,9 @@ module dmem #(
     end
     
     // load
-    always_ff@(posedge clk) begin
-        if (is_load && (mem_addr < 2**addr_width))
-            load_data <= mem[mem_addr[addr_width-1:0]];
+    always_ff @(posedge clk) begin
+        if (is_load && mem_addr < 2**addr_width)
+            load_data <= mem[mem_addr];
     end
     
     // store

@@ -6,14 +6,14 @@ import sys
 # code.hexとdata.hexを分離
 def split(file_name):
     f = open(file_name, 'r', encoding="UTF-8")
-    line_list = f.readlines()
+    line_list = [line.strip() + "\n" for line in f if line.strip()]
 
     line_list_0 = []
     line_list_1 = []
 
     for i, line in enumerate(line_list):
         byte_list = list(line)
-        if i < 16384:
+        if i < 4096:
             line_list_0.append(''.join(byte_list))
         else:
             line_list_1.append(''.join(byte_list))
@@ -32,7 +32,7 @@ def split(file_name):
 # code.hexを2ファイルへと分割
 def code_split(file_name):
     f = open(file_name, 'r', encoding="UTF-8")
-    line_list = f.readlines()
+    line_list = [line.strip() + "\n" for line in f if line.strip()]
 
     line_list_0 = []
     
@@ -51,7 +51,7 @@ def code_split(file_name):
 # data.hexを4ファイルへと分割
 def data_split(file_name):
     f = open(file_name, 'r', encoding="UTF-8")
-    line_list = f.readlines()
+    line_list = [line.strip() + "\n" for line in f if line.strip()]
 
     line_list_0 = []
     line_list_1 = []

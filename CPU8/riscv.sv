@@ -1,7 +1,6 @@
 `default_nettype none
 `include "define.sv"
 
-
 module riscv #(
     parameter IMEM_FILE = "/home/ttt/Desktop/riscv/RISCV/RISCV.srcs/sources_1/new/soft/code.hex",
     parameter DMEM_FILE = "/home/ttt/Desktop/riscv/RISCV/RISCV.srcs/sources_1/new/soft/data.hex"
@@ -50,7 +49,7 @@ module riscv #(
     // fetch 
     imem #(.MEM_FILE(IMEM_FILE)) imem0(
         .clk(clk),
-        .reset(reset || stopping || fault),
+        .reset(reset),
         .is_jump(is_jump),
         .is_stoll(is_stoll),
         .pc(pc),
@@ -68,7 +67,9 @@ module riscv #(
         end
     end
 
-    reg [31:0] inst;
+    // default_nettype none が指定されているため、サブモジュール（imem0 / dmem0）の出力ポートに接続する信号は wire にする
+    wire [31:0] inst;
+
     reg [31:0] pc_de;
     reg [31:0] pc_plus_de;
 
@@ -172,6 +173,32 @@ module riscv #(
         de.i_divu   = (opcode == 7'b0110011) & (funct3 == 3'b101) & (funct7 == 7'b0000001);
         de.i_rem    = (opcode == 7'b0110011) & (funct3 == 3'b110) & (funct7 == 7'b0000001);
         de.i_remu   = (opcode == 7'b0110011) & (funct3 == 3'b111) & (funct7 == 7'b0000001);
+
+        // rs1 を使用する命令
+        case (opcode)
+          7'b1100111, // JALR
+          7'b1100011, // BRANCH
+          7'b0000011, // LOAD
+          7'b0100011, // STORE
+          7'b0010011, // OP-IMM
+          7'b0110011: // OP (R-type / M-ext)
+              de.uses_rs1 = 1'b1;
+          7'b1110011: // SYSTEM (csrrw, csrrs, csrrc のみ rs1 を使用)
+              de.uses_rs1 = (funct3 != 3'b000) && (funct3[2] == 1'b0);
+          default:
+              de.uses_rs1 = 1'b0;
+        endcase
+
+        // rs2 を使用する命令
+        case (opcode)
+          7'b1100011, // BRANCH
+          7'b0100011, // STORE
+          7'b0110011: // OP (R-type / M-ext)
+              de.uses_rs2 = 1'b1;
+          default:
+              de.uses_rs2 = 1'b0;
+        endcase
+
     end
 
     // DECODE/EXECUTE pipline reg
@@ -260,6 +287,10 @@ module riscv #(
     reg [4:0] rmem_ex;
     reg [31:0] mem_addr_ex;
     reg [31:0] store_data_ex;
+
+    reg is_mmio_ex;
+    reg hazard_rs1;
+    reg hazard_rs2;
     
     always_comb begin                                      
         fault = 0;
@@ -278,13 +309,21 @@ module riscv #(
         is_jump = 0;
         store_data_ex = 0;
 
+        is_mmio_ex = 0;
+        hazard_rs1 = 0;
+        hazard_rs2 = 0;
+
         // forwarding 
         a = (rs1_ex == 0) ? 0 : (!is_load_mem & is_write_back_mem & (rd_mem == rs1_ex)) ? alu_out_mem : (is_write_back_wb & (rd_wb == rs1_ex)) ? write_back_data : a_ex;
         b = (rs2_ex == 0) ? 0 : (!is_load_mem & is_write_back_mem & (rd_mem == rs2_ex)) ? alu_out_mem : (is_write_back_wb & (rd_wb == rs2_ex)) ? write_back_data : b_ex;
         
         // stoll
-        is_stoll = valid_ex && is_load_mem && (rd_mem != 0) && ((rd_mem == rs1_ex) || (rd_mem == rs2_ex));
-          
+        //is_stoll = valid_ex && is_load_mem && (rd_mem != 0) && ((rd_mem == rs1_ex) || (rd_mem == rs2_ex));
+        hazard_rs1 = ex.uses_rs1 && (rd_mem == rs1_ex);
+        hazard_rs2 = ex.uses_rs2 && (rd_mem == rs2_ex);
+        is_stoll = valid_ex && is_load_mem && (rd_mem != 0) && (hazard_rs1 || hazard_rs2);
+
+
         case (1'b1)
             ex.i_add: begin                                   
               alu_out_ex = a + b;
@@ -592,15 +631,18 @@ module riscv #(
         endcase
 
         // Reject misaligned accesses instead of silently rounding the address down.
-        if ((is_load_ex || is_store_ex) &&
-            (((ex.i_lh || ex.i_lhu || ex.i_sh) && alu_out_ex[0]) ||
-             ((ex.i_lw || ex.i_sw) && (alu_out_ex[1:0] != 0)))) begin
-            fault = 1;
-            fault_cause = is_store_ex ? 6 : 4;
-        end else if ((is_load_ex || is_store_ex) && (alu_out_ex[31:17] != 0)) begin
-            fault = 1;
-            fault_cause = is_store_ex ? 7 : 5;
+        // Only byte stores to the UART transmit register are supported MMIO.
+        is_mmio_ex = ex.i_sb && (alu_out_ex == UART_TX_ADDR);
+
+        if ((is_load_ex || is_store_ex) && (((ex.i_lh || ex.i_lhu || ex.i_sh) && alu_out_ex[0]) ||
+            ((ex.i_lw || ex.i_sw) && (alu_out_ex[1:0] != 0)))) begin
+          fault = 1;
+          fault_cause = is_store_ex ? 6 : 4;
+        end else if ((is_load_ex || is_store_ex) && !is_mmio_ex && (alu_out_ex[31:17] != 0)) begin
+          fault = 1;
+          fault_cause = is_store_ex ? 7 : 5;
         end
+
         if (is_jump && (jump_addr[1:0] != 0)) begin
             fault = 1;
             fault_cause = 0;
@@ -638,7 +680,9 @@ module riscv #(
     reg [4:0] rmem_mem;
     reg [31:0] mem_addr_mem;
     reg [31:0] store_data_mem;
-    reg [31:0] load_data_mem;
+
+    // default_nettype none が指定されているため、サブモジュール（imem0 / dmem0）の出力ポートに接続する信号は wire にする
+    wire [31:0] load_data_mem;
 
     // execute/mem pipline
     always@(posedge clk)begin

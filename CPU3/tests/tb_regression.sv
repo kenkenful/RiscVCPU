@@ -234,6 +234,19 @@ module tb_regression;
         tick();
         check(trap && trap_cause === 1 && dut.pc === 32'h4000,
               "first address outside instruction memory faults");
+        // PC advances on every cycle of a dependent straight-line sequence.
+        setup(i_inst(0,2,7'h03),32'h100,0);
+        dut.dmem0.mem[64] = 41;
+        dut.imem0.mem[1] = 32'h00118213; // addi x4,x3,1
+        dut.imem0.mem[2] = 32'h0040a223; // sw x4,4(x1)
+        dut.imem0.mem[3] = 32'h0040a283; // lw x5,4(x1)
+        dut.imem0.mem[4] = 32'h00000013;
+        for (integer j=0;j<4;j=j+1) begin
+            check(!trap && dut.pc === 4*j,"CPU3 consecutive execution cycles");
+            tick();
+        end
+        check(dut.regfile[3] === 41 && dut.regfile[4] === 42 &&
+              dut.regfile[5] === 42 && dut.dmem0.mem[65] === 42,"CPU3 dependent sequence");
         $display("PASS: %0d checks", checks);
         $finish;
     end

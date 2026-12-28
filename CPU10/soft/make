@@ -1,12 +1,15 @@
-riscv32-unknown-elf-gcc -march=rv32ima_zicsr  -c start.S -o start.o
-riscv32-unknown-elf-gcc -march=rv32ima_zicsr  -c test.c -o test.o
-riscv32-unknown-elf-ld -L /opt/riscv/lib/gcc/riscv32-unknown-elf/14.2.0 -lgcc -lgcov -L /opt/riscv/riscv32-unknown-elf/lib -lm  start.o test.o -T link.ld -static -o test.elf
-riscv32-unknown-elf-objcopy -O binary test.elf test.bin
-od -An -tx4 -w4 -v test.bin > test.hex
-riscv32-unknown-elf-objdump -D test.elf > test.dump
-
-python3 hex_converter.py test.hex
-
-
-#riscv32-unknown-elf-gcc -march=rv32i -fno-zero-initialized-in-bss -ffreestanding -fno-builtin -nostdlib -nodefaultlibs -nostartfiles -mstrict-align -c start.S -o start.o
-#riscv32-unknown-elf-gcc -march=rv32i -fno-zero-initialized-in-bss -ffreestanding -fno-builtin -nostdlib -nodefaultlibs -nostartfiles -mstrict-align -c test.c -o test.o
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+cc=${RISCV_GCC:-/opt/riscv/bin/riscv32-unknown-elf-gcc}
+prefix=${cc%gcc}
+"$cc" -march=rv32ima_zicsr -mabi=ilp32 -O0 -msmall-data-limit=0 -ffreestanding \
+    -fno-builtin -nostdlib -nostartfiles -Wl,--no-relax -T link.ld start.S test.c -o test.elf
+"${prefix}objcopy" -O binary test.elf test.bin
+"${prefix}objdump" -D test.elf > test.dump
+python3 - <<'PYCODE'
+from pathlib import Path
+b=Path('test.bin').read_bytes()
+b+=bytes((-len(b))%4)
+Path('test.hex').write_text(''.join(f'{int.from_bytes(b[i:i+4],"little"):08x}\n' for i in range(0,len(b),4)))
+PYCODE

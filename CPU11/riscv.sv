@@ -16,7 +16,7 @@ module riscv #(
   output reg uart_en;
   output reg [7:0] uart_tx_data;
   reg [31:0] fault_value;
-  wire timer_mmio = (alu_out == MTIME_ADDR || alu_out == MTIMECMP_ADDR);
+  wire timer_mmio = (alu_out == MTIME_ADDR || alu_out == MTIME_ADDR+4 || alu_out == MTIMECMP_ADDR || alu_out == MTIMECMP_ADDR+4);
   wire ram_read = !reset && !is_exception && ((is_load && !timer_mmio) || is_atomic);
   wire ram_write = !reset && !is_exception &&
       ((is_store && !timer_mmio) ||
@@ -49,7 +49,6 @@ module riscv #(
   reg [31:0] pc = 0;             
   reg [31:0] jump_addr = 0;
   reg is_jump = 0;  
-  reg is_stoll = 0;
 
   wire [31:0] timer_int_addr = (csr_reg.mtvec.mode == VECTOR_MODE) ? {csr_reg.mtvec.base_addr, 2'b00} + 28 : {csr_reg.mtvec.base_addr, 2'b00};
   wire [31:0] exception_addr = {csr_reg.mtvec.base_addr, 2'b00};
@@ -81,7 +80,7 @@ module riscv #(
       .reset(reset),
       .is_interrupt(raise_timer_interrupt || is_exception || is_mret),
       .is_jump(is_jump),
-      .is_stoll(is_stoll),
+      .is_stoll(1'b0),
       .pc(pc),
       .inst(inst)   // FETCH/DECODE pipline      
   );
@@ -90,7 +89,7 @@ module riscv #(
   always_ff @(posedge clk) begin
     if (reset || raise_timer_interrupt || is_exception || is_mret || is_jump) begin
       valid_de <= 0; pc_de <= 0; pc_plus_de <= 0;
-    end else if (!is_stoll) begin
+    end else begin
       valid_de <= 1; pc_de <= pc; pc_plus_de <= pc_plus;
     end
   end
@@ -188,7 +187,7 @@ module riscv #(
   wire i_amoswap = (opcode == 7'b0101111) & (funct3 == 3'b010) & (rs3 == 5'b00001);
   wire i_amoxor  = (opcode == 7'b0101111) & (funct3 == 3'b010) & (rs3 == 5'b00100);
   wire i_sc      = (opcode == 7'b0101111) & (funct3 == 3'b010) & (rs3 == 5'b00011);
-  wire i_lr      = (opcode == 7'b0101111) & (funct3 == 3'b010) & (rs3 == 5'b00010);
+  wire i_lr      = (opcode == 7'b0101111) & (funct3 == 3'b010) & (rs3 == 5'b00010) & (rs2 == 0);
 
   reg  [31:0] regfile [1:31];                  // regfile[0] is zero register.  
   wire [31:0] a = (rs1==0) ? 0 : regfile[rs1]; // index 0 is zero register, so return 0. 
@@ -352,7 +351,7 @@ module riscv #(
             is_load = 0;
             is_exception = 1;
             exception_code = (ex_order(LOAD_ADDR_MISSALIGNED) > ex_order(exception_code)) ? LOAD_ADDR_MISSALIGNED : exception_code;
-          end else if(curr_cpu_mode != MACHINE_MODE && (alu_out == MTIME_ADDR || alu_out == MTIMECMP_ADDR))begin
+          end else if(curr_cpu_mode != MACHINE_MODE && (alu_out == MTIME_ADDR || alu_out == MTIME_ADDR+4 || alu_out == MTIMECMP_ADDR || alu_out == MTIMECMP_ADDR+4))begin
             is_write_back = 0; 
             is_load = 0;
             is_exception = 1;
@@ -387,7 +386,7 @@ module riscv #(
             is_load = 0;
             is_exception = 1;
             exception_code = (ex_order(LOAD_ADDR_MISSALIGNED) > ex_order(exception_code)) ? LOAD_ADDR_MISSALIGNED : exception_code;
-          end else if(curr_cpu_mode != MACHINE_MODE && (alu_out == MTIME_ADDR || alu_out == MTIMECMP_ADDR))begin
+          end else if(curr_cpu_mode != MACHINE_MODE && (alu_out == MTIME_ADDR || alu_out == MTIME_ADDR+4 || alu_out == MTIMECMP_ADDR || alu_out == MTIMECMP_ADDR+4))begin
             is_write_back = 0; 
             is_load = 0;
             is_exception = 1;
@@ -406,7 +405,7 @@ module riscv #(
             is_load = 0;
             is_exception = 1;
             exception_code = (ex_order(LOAD_ADDR_MISSALIGNED) > ex_order(exception_code)) ? LOAD_ADDR_MISSALIGNED : exception_code;
-          end else if(curr_cpu_mode != MACHINE_MODE && (alu_out == MTIME_ADDR || alu_out == MTIMECMP_ADDR))begin
+          end else if(curr_cpu_mode != MACHINE_MODE && (alu_out == MTIME_ADDR || alu_out == MTIME_ADDR+4 || alu_out == MTIMECMP_ADDR || alu_out == MTIMECMP_ADDR+4))begin
             is_write_back = 0; 
             is_load = 0;
             is_exception = 1;
@@ -450,7 +449,7 @@ module riscv #(
             is_store = 0;
             is_exception = 1;
             exception_code = (ex_order(STORE_AMO_ADDR_MISSALIGN) > ex_order(exception_code)) ? STORE_AMO_ADDR_MISSALIGN : exception_code;
-          end else if(curr_cpu_mode != MACHINE_MODE && (alu_out == MTIME_ADDR || alu_out == MTIMECMP_ADDR))begin
+          end else if(curr_cpu_mode != MACHINE_MODE && (alu_out == MTIME_ADDR || alu_out == MTIME_ADDR+4 || alu_out == MTIMECMP_ADDR || alu_out == MTIMECMP_ADDR+4))begin
             is_store = 0;
             is_exception = 1;
             exception_code = (ex_order(STORE_AMO_ACCESS_FAULT) > ex_order(exception_code)) ? STORE_AMO_ACCESS_FAULT : exception_code;
@@ -466,7 +465,7 @@ module riscv #(
             is_store = 0;
             is_exception = 1;
             exception_code = (ex_order(STORE_AMO_ADDR_MISSALIGN) > ex_order(exception_code)) ? STORE_AMO_ADDR_MISSALIGN : exception_code;
-          end else if(curr_cpu_mode != MACHINE_MODE && (alu_out == MTIME_ADDR || alu_out == MTIMECMP_ADDR))begin
+          end else if(curr_cpu_mode != MACHINE_MODE && (alu_out == MTIME_ADDR || alu_out == MTIME_ADDR+4 || alu_out == MTIMECMP_ADDR || alu_out == MTIMECMP_ADDR+4))begin
             is_store = 0;
             is_exception = 1;
             exception_code = (ex_order(STORE_AMO_ACCESS_FAULT) > ex_order(exception_code)) ? STORE_AMO_ACCESS_FAULT : exception_code;
@@ -603,7 +602,8 @@ module riscv #(
         end
 
         i_mret:begin
-          is_mret = 1;
+          if (curr_cpu_mode == MACHINE_MODE) is_mret = 1;
+          else begin is_exception = 1; exception_code = ILLEGAL_INSTRUCTION; end
         end
 
         i_amoadd, i_amoand, i_amomax, i_amomaxu, i_amomin, i_amominu,
@@ -640,6 +640,12 @@ module riscv #(
 
     if (!is_exception && (is_load || is_store) && !timer_mmio &&
         (alu_out < 32'h4000 || alu_out >= 32'h20000)) begin
+      is_exception = 1;
+      exception_code = is_store ? STORE_AMO_ACCESS_FAULT : LOAD_ACCESS_FAULT;
+      fault_value = alu_out;
+    end
+    if (!is_exception && (is_load || is_store) && timer_mmio &&
+        (curr_cpu_mode != MACHINE_MODE || !(i_lw || i_sw))) begin
       is_exception = 1;
       exception_code = is_store ? STORE_AMO_ACCESS_FAULT : LOAD_ACCESS_FAULT;
       fault_value = alu_out;
@@ -726,35 +732,67 @@ module riscv #(
     endcase
   end
 
-  wire raise_timer_interrupt = !reset && !is_exception && !is_csr && !is_mret && valid_de && (mtimecmp <= mtime) & !csr_reg.mip.mtip & csr_reg.mie.mtie & csr_reg.mstatus.mie ? 1: 0;
-                                                  //                    enable timer interrupt   emable interrupt
+  wire timer_pending = (mtime >= mtimecmp);
+  wire raise_timer_interrupt = !reset && valid_de && !is_exception && !is_csr && !is_mret &&
+      timer_pending && csr_reg.mie.mtie &&
+      ((curr_cpu_mode != MACHINE_MODE) || csr_reg.mstatus.mie);
   reg [63:0] mtime = 0;
   reg [63:0] mtimecmp = 0;
   reg reservation_valid = 0;
-  reg [31:0] reservation_reg = 0;   // for sc/lr operation
+  reg [31:0] reservation_reg = 0;
 
-  // store
-  always_ff@(posedge clk)begin
-    if(reset)begin
-      mtime <= 0;
-    end else begin
-      if(is_store && alu_out == MTIME_ADDR) mtime <= store_data; 
-      else if(!(is_store && alu_out == MTIME_ADDR) && csr_reg.mie.mtie && !csr_reg.mip.mtip) mtime <= mtime + 1;
-    end
-  end
-
-  always_ff@(posedge clk)begin
-    if(reset)
-      mtimecmp <= 0;
+  // RV32 exposes each 64-bit timer as two little-endian words.
+  always_ff @(posedge clk) begin
+    if (reset) begin mtime <= 0; mtimecmp <= 0; end
     else begin
-      if(is_store && alu_out == MTIMECMP_ADDR) mtimecmp <= store_data;
-    end  
+      mtime <= mtime + 1;
+      if (is_store) begin
+        case (alu_out)
+          MTIME_ADDR: mtime <= {mtime[63:32], store_data};
+          MTIME_ADDR+4: mtime <= {store_data, mtime[31:0]};
+          MTIMECMP_ADDR: mtimecmp[31:0] <= store_data;
+          MTIMECMP_ADDR+4: mtimecmp[63:32] <= store_data;
+          default: begin end
+        endcase
+      end
+    end
   end
 
   // csr register
   csr_reg_t csr_reg = 0;
 
   reg [1:0] curr_cpu_mode = MACHINE_MODE;
+
+  reg [31:0] csr_old, csr_new, csr_new_status;
+  wire csr_read_enable = is_csr && !((i_csrrw || i_csrrwi) && rd == 0);
+  wire csr_write_enable = is_csr &&
+      (i_csrrw || i_csrrwi || ((i_csrrs || i_csrrc || i_csrrsi || i_csrrci) && rs1 != 0));
+  always_comb begin
+    csr_old = 0;
+    case (csr)
+      MSTATUS_ADDR: csr_old = csr_reg.mstatus;
+      MIE_ADDR: csr_old = csr_reg.mie;
+      MTVEC_ADDR: csr_old = csr_reg.mtvec;
+      MEPC_ADDR: csr_old = csr_reg.mepc;
+      MCAUSE_ADDR: csr_old = csr_reg.mcause;
+      MTVAL_ADDR: csr_old = csr_reg.mtval;
+      MIP_ADDR: csr_old = timer_pending ? 32'h80 : 0;
+      default: csr_old = 0;
+    endcase
+    if (!csr_read_enable) csr_old = 0;
+    csr_new = csr_old;
+    case (1'b1)
+      i_csrrw: csr_new = a;
+      i_csrrs: csr_new = csr_old | a;
+      i_csrrc: csr_new = csr_old & ~a;
+      i_csrrwi: csr_new = zimm;
+      i_csrrsi: csr_new = csr_old | zimm;
+      i_csrrci: csr_new = csr_old & ~zimm;
+      default: begin end
+    endcase
+    csr_new_status = csr_new & 32'h1888;
+    if (csr_new[12:11] != MACHINE_MODE) csr_new_status[12:11] = USER_MODE;
+  end
 
   always_ff @ (posedge clk) begin
     if(reset)begin
@@ -766,256 +804,49 @@ module riscv #(
         csr_reg.mstatus.mie           <= 0;    // interrupt is not supported when exception.
         csr_reg.mstatus.mpie          <= csr_reg.mstatus.mie; 
         csr_reg.mcause.interrupt      <= 0;
-        csr_reg.mcause.exception_code <= exception_code;
         csr_reg.mepc <= pc_de;
         csr_reg.mtval <= fault_value;
+        csr_reg.mcause.exception_code <= exception_code;
     end
     else if(raise_timer_interrupt) begin  
-      curr_cpu_mode            <= MACHINE_MODE;
-      csr_reg.mstatus.mpp      <= curr_cpu_mode;
-      csr_reg.mstatus.mie      <= 0;   // nested interrupt is not supported.
-      csr_reg.mstatus.mpie     <= csr_reg.mstatus.mie; 
-      csr_reg.mcause.interrupt <= 1;
+      curr_cpu_mode                   <= MACHINE_MODE;
+      csr_reg.mstatus.mpp             <= curr_cpu_mode;
+      csr_reg.mstatus.mie             <= 0;   // nested interrupt is not supported.
+      csr_reg.mstatus.mpie            <= csr_reg.mstatus.mie;
+      csr_reg.mcause.interrupt        <= 1;
       csr_reg.mcause.exception_code <= MACHINE_TIMER_INTERRUPT;
-      csr_reg.mepc             <= is_jump ? jump_addr : pc;
-      csr_reg.mtval            <= 0; 
-      csr_reg.mip.mtip         <= 1;    
-    end 
-    else if(is_mret)begin 
+      csr_reg.mepc                    <= is_jump ? jump_addr : pc_plus_de;
+    end
+    else if(is_mret)begin
       curr_cpu_mode        <= csr_reg.mstatus.mpp; 
       csr_reg.mstatus.mie  <= csr_reg.mstatus.mpie;
       csr_reg.mstatus.mpie <= 1;  // enable insterrupt again
-      csr_reg.mcause       <= 0;
-      csr_reg.mtval        <= 0;
-      csr_reg.mip.mtip     <= 0;
-    end 
-    else if(is_csr)begin
-      case(1'b1)
-        i_csrrw:begin
-          case(csr)
-            MSTATUS_ADDR: csr_reg.mstatus   <= a; 
-            MIE_ADDR:     csr_reg.mie       <= a; 
-            MTVEC_ADDR:   csr_reg.mtvec     <= a; 
-            MEPC_ADDR:    csr_reg.mepc      <= a;
-            MCAUSE_ADDR:  csr_reg.mcause    <= a;
-            MTVAL_ADDR:   csr_reg.mtval     <= a;
-            MIP_ADDR:     csr_reg.mip       <= a;
-          
-            PMPCFG0:      csr_reg.pmpcfg0   <= a;
-            PMPCFG1:      csr_reg.pmpcfg1   <= a;
-            PMPCFG2:      csr_reg.pmpcfg2   <= a;
-            PMPCFG3:      csr_reg.pmpcfg3   <= a;
-          
-            PMPADDR0:     csr_reg.pmpaddr0  <= a;
-            PMPADDR1:     csr_reg.pmpaddr1  <= a;
-            PMPADDR2:     csr_reg.pmpaddr2  <= a;
-            PMPADDR3:     csr_reg.pmpaddr3  <= a;
-            PMPADDR4:     csr_reg.pmpaddr4  <= a;
-            PMPADDR5:     csr_reg.pmpaddr5  <= a;
-            PMPADDR6:     csr_reg.pmpaddr6  <= a;
-            PMPADDR7:     csr_reg.pmpaddr7  <= a;
-            PMPADDR8:     csr_reg.pmpaddr8  <= a;
-            PMPADDR9:     csr_reg.pmpaddr9  <= a;
-            PMPADDR10:    csr_reg.pmpaddr10 <= a;
-            PMPADDR11:    csr_reg.pmpaddr11 <= a;
-            PMPADDR12:    csr_reg.pmpaddr12 <= a;
-            PMPADDR13:    csr_reg.pmpaddr13 <= a;
-            PMPADDR14:    csr_reg.pmpaddr14 <= a;
-            PMPADDR15:    csr_reg.pmpaddr15 <= a;
+      csr_reg.mstatus.mpp <= USER_MODE;
 
-            default:;
-          endcase
-        end
-
-        i_csrrs:begin
-          case(csr)
-            MSTATUS_ADDR: csr_reg.mstatus   <= csr_reg.mstatus   | a; 
-            MIE_ADDR:     csr_reg.mie       <= csr_reg.mie       | a; 
-            MTVEC_ADDR:   csr_reg.mtvec     <= csr_reg.mtvec     | a; 
-            MEPC_ADDR:    csr_reg.mepc      <= csr_reg.mepc      | a;
-            MCAUSE_ADDR:  csr_reg.mcause    <= csr_reg.mcause    | a;
-            MTVAL_ADDR:   csr_reg.mtval     <= csr_reg.mtval     | a;
-            MIP_ADDR:     csr_reg.mip       <= csr_reg.mip       | a;
-
-            PMPCFG0:      csr_reg.pmpcfg0   <= csr_reg.pmpcfg0   | a;
-            PMPCFG1:      csr_reg.pmpcfg1   <= csr_reg.pmpcfg1   | a;
-            PMPCFG2:      csr_reg.pmpcfg2   <= csr_reg.pmpcfg2   | a;
-            PMPCFG3:      csr_reg.pmpcfg3   <= csr_reg.pmpcfg3   | a;
-            
-            PMPADDR0:     csr_reg.pmpaddr0  <= csr_reg.pmpaddr0  | a;
-            PMPADDR1:     csr_reg.pmpaddr1  <= csr_reg.pmpaddr1  | a;
-            PMPADDR2:     csr_reg.pmpaddr2  <= csr_reg.pmpaddr2  | a;
-            PMPADDR3:     csr_reg.pmpaddr3  <= csr_reg.pmpaddr3  | a;
-            PMPADDR4:     csr_reg.pmpaddr4  <= csr_reg.pmpaddr4  | a;
-            PMPADDR5:     csr_reg.pmpaddr5  <= csr_reg.pmpaddr5  | a;
-            PMPADDR6:     csr_reg.pmpaddr6  <= csr_reg.pmpaddr6  | a;
-            PMPADDR7:     csr_reg.pmpaddr7  <= csr_reg.pmpaddr7  | a;
-            PMPADDR8:     csr_reg.pmpaddr8  <= csr_reg.pmpaddr8  | a;
-            PMPADDR9:     csr_reg.pmpaddr9  <= csr_reg.pmpaddr9  | a;
-            PMPADDR10:    csr_reg.pmpaddr10 <= csr_reg.pmpaddr10 | a;
-            PMPADDR11:    csr_reg.pmpaddr11 <= csr_reg.pmpaddr11 | a;
-            PMPADDR12:    csr_reg.pmpaddr12 <= csr_reg.pmpaddr12 | a;
-            PMPADDR13:    csr_reg.pmpaddr13 <= csr_reg.pmpaddr13 | a;
-            PMPADDR14:    csr_reg.pmpaddr14 <= csr_reg.pmpaddr14 | a;
-            PMPADDR15:    csr_reg.pmpaddr15 <= csr_reg.pmpaddr15 | a;
-            default:;
-          endcase
-        end
-
-        i_csrrc :begin
-          case(csr)
-            MSTATUS_ADDR: csr_reg.mstatus   <= csr_reg.mstatus   &~ a; 
-            MIE_ADDR:     csr_reg.mie       <= csr_reg.mie       &~ a; 
-            MTVEC_ADDR:   csr_reg.mtvec     <= csr_reg.mtvec     &~ a; 
-            MEPC_ADDR:    csr_reg.mepc      <= csr_reg.mepc      &~ a;
-            MCAUSE_ADDR:  csr_reg.mcause    <= csr_reg.mcause    &~ a;
-            MTVAL_ADDR:   csr_reg.mtval     <= csr_reg.mtval     &~ a;
-            MIP_ADDR:     csr_reg.mip       <= csr_reg.mip       &~ a;
-            
-            PMPCFG0:      csr_reg.pmpcfg0   <= csr_reg.pmpcfg0   &~ a;
-            PMPCFG1:      csr_reg.pmpcfg1   <= csr_reg.pmpcfg1   &~ a;
-            PMPCFG2:      csr_reg.pmpcfg2   <= csr_reg.pmpcfg2   &~ a;
-            PMPCFG3:      csr_reg.pmpcfg3   <= csr_reg.pmpcfg3   &~ a;
-            
-            PMPADDR0:     csr_reg.pmpaddr0  <= csr_reg.pmpaddr0  &~ a;
-            PMPADDR1:     csr_reg.pmpaddr1  <= csr_reg.pmpaddr1  &~ a;
-            PMPADDR2:     csr_reg.pmpaddr2  <= csr_reg.pmpaddr2  &~ a;
-            PMPADDR3:     csr_reg.pmpaddr3  <= csr_reg.pmpaddr3  &~ a;
-            PMPADDR4:     csr_reg.pmpaddr4  <= csr_reg.pmpaddr4  &~ a;
-            PMPADDR5:     csr_reg.pmpaddr5  <= csr_reg.pmpaddr5  &~ a;
-            PMPADDR6:     csr_reg.pmpaddr6  <= csr_reg.pmpaddr6  &~ a;
-            PMPADDR7:     csr_reg.pmpaddr7  <= csr_reg.pmpaddr7  &~ a;
-            PMPADDR8:     csr_reg.pmpaddr8  <= csr_reg.pmpaddr8  &~ a;
-            PMPADDR9:     csr_reg.pmpaddr9  <= csr_reg.pmpaddr9  &~ a;
-            PMPADDR10:    csr_reg.pmpaddr10 <= csr_reg.pmpaddr10 &~ a;
-            PMPADDR11:    csr_reg.pmpaddr11 <= csr_reg.pmpaddr11 &~ a;
-            PMPADDR12:    csr_reg.pmpaddr12 <= csr_reg.pmpaddr12 &~ a;
-            PMPADDR13:    csr_reg.pmpaddr13 <= csr_reg.pmpaddr13 &~ a;
-            PMPADDR14:    csr_reg.pmpaddr14 <= csr_reg.pmpaddr14 &~ a;
-            PMPADDR15:    csr_reg.pmpaddr15 <= csr_reg.pmpaddr15 &~ a;
-            default:;
-          endcase
-        end
-
-        i_csrrwi:begin
-          case(csr)
-            MSTATUS_ADDR: csr_reg.mstatus   <= zimm; 
-            MIE_ADDR:     csr_reg.mie       <= zimm; 
-            MTVEC_ADDR:   csr_reg.mtvec     <= zimm; 
-            MEPC_ADDR:    csr_reg.mepc      <= zimm;
-            MCAUSE_ADDR:  csr_reg.mcause    <= zimm;
-            MTVAL_ADDR:   csr_reg.mtval     <= zimm;
-            MIP_ADDR:     csr_reg.mip       <= zimm;
-
-            PMPCFG0:      csr_reg.pmpcfg0   <= zimm;
-            PMPCFG1:      csr_reg.pmpcfg1   <= zimm;
-            PMPCFG2:      csr_reg.pmpcfg2   <= zimm;
-            PMPCFG3:      csr_reg.pmpcfg3   <= zimm;
-
-            PMPADDR0:     csr_reg.pmpaddr0  <= zimm;
-            PMPADDR1:     csr_reg.pmpaddr1  <= zimm;
-            PMPADDR2:     csr_reg.pmpaddr2  <= zimm;
-            PMPADDR3:     csr_reg.pmpaddr3  <= zimm;
-            PMPADDR4:     csr_reg.pmpaddr4  <= zimm;
-            PMPADDR5:     csr_reg.pmpaddr5  <= zimm;
-            PMPADDR6:     csr_reg.pmpaddr6  <= zimm;
-            PMPADDR7:     csr_reg.pmpaddr7  <= zimm;
-            PMPADDR8:     csr_reg.pmpaddr8  <= zimm;
-            PMPADDR9:     csr_reg.pmpaddr9  <= zimm;
-            PMPADDR10:    csr_reg.pmpaddr10 <= zimm;
-            PMPADDR11:    csr_reg.pmpaddr11 <= zimm;
-            PMPADDR12:    csr_reg.pmpaddr12 <= zimm;
-            PMPADDR13:    csr_reg.pmpaddr13 <= zimm;
-            PMPADDR14:    csr_reg.pmpaddr14 <= zimm;
-            PMPADDR15:    csr_reg.pmpaddr15 <= zimm;
-
-            default:;
-          endcase         
-        end
-
-        i_csrrsi:begin
-          case(csr)
-            MSTATUS_ADDR: csr_reg.mstatus   <= csr_reg.mstatus   | zimm; 
-            MIE_ADDR:     csr_reg.mie       <= csr_reg.mie       | zimm; 
-            MTVEC_ADDR:   csr_reg.mtvec     <= csr_reg.mtvec     | zimm; 
-            MEPC_ADDR:    csr_reg.mepc      <= csr_reg.mepc      | zimm;
-            MCAUSE_ADDR:  csr_reg.mcause    <= csr_reg.mcause    | zimm;
-            MTVAL_ADDR:   csr_reg.mtval     <= csr_reg.mtval     | zimm;
-            MIP_ADDR:     csr_reg.mip       <= csr_reg.mip       | zimm;
-            
-            PMPCFG0:      csr_reg.pmpcfg0   <= csr_reg.pmpcfg0   | zimm;
-            PMPCFG1:      csr_reg.pmpcfg1   <= csr_reg.pmpcfg1   | zimm;
-            PMPCFG2:      csr_reg.pmpcfg2   <= csr_reg.pmpcfg2   | zimm;
-            PMPCFG3:      csr_reg.pmpcfg3   <= csr_reg.pmpcfg3   | zimm;
-            
-            PMPADDR0:     csr_reg.pmpaddr0  <= csr_reg.pmpaddr0  | zimm;
-            PMPADDR1:     csr_reg.pmpaddr1  <= csr_reg.pmpaddr1  | zimm;
-            PMPADDR2:     csr_reg.pmpaddr2  <= csr_reg.pmpaddr2  | zimm;
-            PMPADDR3:     csr_reg.pmpaddr3  <= csr_reg.pmpaddr3  | zimm;
-            PMPADDR4:     csr_reg.pmpaddr4  <= csr_reg.pmpaddr4  | zimm;
-            PMPADDR5:     csr_reg.pmpaddr5  <= csr_reg.pmpaddr5  | zimm;
-            PMPADDR6:     csr_reg.pmpaddr6  <= csr_reg.pmpaddr6  | zimm;
-            PMPADDR7:     csr_reg.pmpaddr7  <= csr_reg.pmpaddr7  | zimm;
-            PMPADDR8:     csr_reg.pmpaddr8  <= csr_reg.pmpaddr8  | zimm;
-            PMPADDR9:     csr_reg.pmpaddr9  <= csr_reg.pmpaddr9  | zimm;
-            PMPADDR10:    csr_reg.pmpaddr10 <= csr_reg.pmpaddr10 | zimm;
-            PMPADDR11:    csr_reg.pmpaddr11 <= csr_reg.pmpaddr11 | zimm;
-            PMPADDR12:    csr_reg.pmpaddr12 <= csr_reg.pmpaddr12 | zimm;
-            PMPADDR13:    csr_reg.pmpaddr13 <= csr_reg.pmpaddr13 | zimm;
-            PMPADDR14:    csr_reg.pmpaddr14 <= csr_reg.pmpaddr14 | zimm;
-            PMPADDR15:    csr_reg.pmpaddr15 <= csr_reg.pmpaddr15 | zimm;
-
-            default:;
-          endcase         
-        end
-
-        i_csrrci:begin
-          case(csr)
-            MSTATUS_ADDR: csr_reg.mstatus   <= csr_reg.mstatus   &~ zimm; 
-            MIE_ADDR:     csr_reg.mie       <= csr_reg.mie       &~ zimm; 
-            MTVEC_ADDR:   csr_reg.mtvec     <= csr_reg.mtvec     &~ zimm; 
-            MEPC_ADDR:    csr_reg.mepc      <= csr_reg.mepc      &~ zimm;
-            MCAUSE_ADDR:  csr_reg.mcause    <= csr_reg.mcause    &~ zimm;
-            MTVAL_ADDR:   csr_reg.mtval     <= csr_reg.mtval     &~ zimm;
-            MIP_ADDR:     csr_reg.mip       <= csr_reg.mip       &~ zimm;
-            
-            PMPCFG0:      csr_reg.pmpcfg0   <= csr_reg.pmpcfg0   &~ zimm;
-            PMPCFG1:      csr_reg.pmpcfg1   <= csr_reg.pmpcfg1   &~ zimm;
-            PMPCFG2:      csr_reg.pmpcfg2   <= csr_reg.pmpcfg2   &~ zimm;
-            PMPCFG3:      csr_reg.pmpcfg3   <= csr_reg.pmpcfg3   &~ zimm;
-            
-            PMPADDR0:     csr_reg.pmpaddr0  <= csr_reg.pmpaddr0  &~ zimm;
-            PMPADDR1:     csr_reg.pmpaddr1  <= csr_reg.pmpaddr1  &~ zimm;
-            PMPADDR2:     csr_reg.pmpaddr2  <= csr_reg.pmpaddr2  &~ zimm;
-            PMPADDR3:     csr_reg.pmpaddr3  <= csr_reg.pmpaddr3  &~ zimm;
-            PMPADDR4:     csr_reg.pmpaddr4  <= csr_reg.pmpaddr4  &~ zimm;
-            PMPADDR5:     csr_reg.pmpaddr5  <= csr_reg.pmpaddr5  &~ zimm;
-            PMPADDR6:     csr_reg.pmpaddr6  <= csr_reg.pmpaddr6  &~ zimm;
-            PMPADDR7:     csr_reg.pmpaddr7  <= csr_reg.pmpaddr7  &~ zimm;
-            PMPADDR8:     csr_reg.pmpaddr8  <= csr_reg.pmpaddr8  &~ zimm;
-            PMPADDR9:     csr_reg.pmpaddr9  <= csr_reg.pmpaddr9  &~ zimm;
-            PMPADDR10:    csr_reg.pmpaddr10 <= csr_reg.pmpaddr10 &~ zimm;
-            PMPADDR11:    csr_reg.pmpaddr11 <= csr_reg.pmpaddr11 &~ zimm;
-            PMPADDR12:    csr_reg.pmpaddr12 <= csr_reg.pmpaddr12 &~ zimm;
-            PMPADDR13:    csr_reg.pmpaddr13 <= csr_reg.pmpaddr13 &~ zimm;
-            PMPADDR14:    csr_reg.pmpaddr14 <= csr_reg.pmpaddr14 &~ zimm;
-            PMPADDR15:    csr_reg.pmpaddr15 <= csr_reg.pmpaddr15 &~ zimm;
-
-            default:;
-          endcase
-        end
-        default:;
-      endcase      
+    end
+    else if (csr_write_enable) begin
+      case (csr)
+        MSTATUS_ADDR: csr_reg.mstatus <= csr_new_status;
+        MIE_ADDR: csr_reg.mie <= csr_new & 32'h80;
+        MTVEC_ADDR: csr_reg.mtvec <= {csr_new[31:2], 1'b0, (csr_new[1:0] == 1)};
+        MEPC_ADDR: csr_reg.mepc <= csr_new & 32'hfffffffc;
+        MCAUSE_ADDR: csr_reg.mcause <= csr_new;
+        MTVAL_ADDR: csr_reg.mtval <= csr_new;
+        // MIP.MTIP is a hardware-owned read-only field; PMP implements zero entries.
+        default: begin end
+      endcase
     end
   end
-    
+
   reg [31:0] write_back_data ;
 
   // select write back data
   always_comb begin
     if(is_load) begin
-      if(alu_out == MTIME_ADDR) write_back_data = mtime;
-      else if(alu_out == MTIMECMP_ADDR) write_back_data = mtimecmp;
+      if(alu_out == MTIME_ADDR) write_back_data = mtime[31:0];
+      else if(alu_out == MTIME_ADDR+4) write_back_data = mtime[63:32];
+      else if(alu_out == MTIMECMP_ADDR) write_back_data = mtimecmp[31:0];
+      else if(alu_out == MTIMECMP_ADDR+4) write_back_data = mtimecmp[63:32];
       else write_back_data = load_data;
     end else
       write_back_data = alu_out;     
@@ -1031,39 +862,8 @@ module riscv #(
     if (is_write_back && (rd != 0)) begin   // rd = 0 is zero register, so cannot write back.
       regfile[rd] <= write_back_data;                 
     end else if(is_csr)begin
-      case(csr)  // i_csrrw, i_csrrs, i_csrrc, i_csrrwi, i_csrrsi, i_csrrci
-        MSTATUS_ADDR: if(rd != 0) regfile[rd] <= csr_reg.mstatus; 
-        MIE_ADDR:     if(rd != 0) regfile[rd] <= csr_reg.mie; 
-        MTVEC_ADDR:   if(rd != 0) regfile[rd] <= csr_reg.mtvec;
-        MEPC_ADDR:    if(rd != 0) regfile[rd] <= csr_reg.mepc;
-        MCAUSE_ADDR:  if(rd != 0) regfile[rd] <= csr_reg.mcause;
-        MTVAL_ADDR:   if(rd != 0) regfile[rd] <= csr_reg.mtval;
-        MIP_ADDR:     if(rd != 0) regfile[rd] <= csr_reg.mip;
-
-        PMPCFG0:      if(rd != 0) regfile[rd] <= csr_reg.pmpcfg0;
-        PMPCFG1:      if(rd != 0) regfile[rd] <= csr_reg.pmpcfg1;
-        PMPCFG2:      if(rd != 0) regfile[rd] <= csr_reg.pmpcfg2;
-        PMPCFG3:      if(rd != 0) regfile[rd] <= csr_reg.pmpcfg3;
-
-        PMPADDR0:     if(rd != 0) regfile[rd] <= csr_reg.pmpaddr0;
-        PMPADDR1:     if(rd != 0) regfile[rd] <= csr_reg.pmpaddr1;
-        PMPADDR2:     if(rd != 0) regfile[rd] <= csr_reg.pmpaddr2;
-        PMPADDR3:     if(rd != 0) regfile[rd] <= csr_reg.pmpaddr3;
-        PMPADDR4:     if(rd != 0) regfile[rd] <= csr_reg.pmpaddr4;
-        PMPADDR5:     if(rd != 0) regfile[rd] <= csr_reg.pmpaddr5;
-        PMPADDR6:     if(rd != 0) regfile[rd] <= csr_reg.pmpaddr6;
-        PMPADDR7:     if(rd != 0) regfile[rd] <= csr_reg.pmpaddr7;
-        PMPADDR8:     if(rd != 0) regfile[rd] <= csr_reg.pmpaddr8;
-        PMPADDR9:     if(rd != 0) regfile[rd] <= csr_reg.pmpaddr9;
-        PMPADDR10:    if(rd != 0) regfile[rd] <= csr_reg.pmpaddr10;
-        PMPADDR11:    if(rd != 0) regfile[rd] <= csr_reg.pmpaddr11;
-        PMPADDR12:    if(rd != 0) regfile[rd] <= csr_reg.pmpaddr12;
-        PMPADDR13:    if(rd != 0) regfile[rd] <= csr_reg.pmpaddr13;
-        PMPADDR14:    if(rd != 0) regfile[rd] <= csr_reg.pmpaddr14;
-        PMPADDR15:    if(rd != 0) regfile[rd] <= csr_reg.pmpaddr15;
-        default:;
-      endcase        
-    end 
+      if (rd != 0) regfile[rd] <= csr_old;
+    end
     else if(is_atomic)begin
       case(1'b1)
         i_amoadd, i_amoand, i_amomax, i_amomaxu, i_amomin, i_amominu, i_amomor, i_amoswap, i_amoxor:  

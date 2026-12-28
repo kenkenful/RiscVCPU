@@ -68,12 +68,12 @@ parameter PMPADDR6       = 12'h3B6;
 parameter PMPADDR7       = 12'h3B7;
 parameter PMPADDR8       = 12'h3B8;
 parameter PMPADDR9       = 12'h3B9;
-parameter PMPADDR10      = 12'h3B10;
-parameter PMPADDR11      = 12'h3B11;
-parameter PMPADDR12      = 12'h3B12;
-parameter PMPADDR13      = 12'h3B13;
-parameter PMPADDR14      = 12'h3B14;
-parameter PMPADDR15      = 12'h3B15;
+parameter PMPADDR10      = 12'h3BA;
+parameter PMPADDR11      = 12'h3BB;
+parameter PMPADDR12      = 12'h3BC;
+parameter PMPADDR13      = 12'h3BD;
+parameter PMPADDR14      = 12'h3BE;
+parameter PMPADDR15      = 12'h3BF;
 
 parameter MVENDORID_ADDR = 12'hF11;
 parameter MARCHID_ADDR   = 12'hF12;
@@ -88,7 +88,7 @@ parameter PMP_R          = 8'h1;
 
 
 typedef struct packed{
-  bit[20:0]   reserve0;   // 13-31
+  bit[18:0]   reserve0;   // 13-31
   bit[1:0]    mpp;        // priviledge state
   bit[1:0]    hpp;
   bit         spp;

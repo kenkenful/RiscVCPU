@@ -28,7 +28,6 @@ module riscv #(
     reg [31:0] pc;        
     reg [31:0] jump_addr;
     reg  is_jump;
-    reg  is_stoll;
           
     wire [31:0] pc_plus = pc + 4;
     wire [31:0] next_pc = (is_jump) ? jump_addr : pc_plus ;
@@ -44,7 +43,7 @@ module riscv #(
                 pc <= pc_ex;
                 trap <= 1;
                 trap_cause <= fault_cause;
-            end else if (!is_stoll) pc <= next_pc;
+            end else pc <= next_pc;
         end
     end
    
@@ -53,7 +52,7 @@ module riscv #(
         .clk(clk),
         .reset(reset || trap || fault),
         .is_jump(is_jump),
-        .is_stoll(is_stoll),
+        .is_stoll(1'b0),
         .pc(pc),
         .inst(inst)   // FETCH/DECODE pipline      
     );
@@ -64,7 +63,7 @@ module riscv #(
             valid_de <= 0;
             pc_de <= 0;
             pc_plus_de <= 0;
-        end else if (!is_stoll) begin
+        end else begin
             valid_de <= 1;
             pc_de <= pc;
             pc_plus_de <= pc_plus;
@@ -258,7 +257,6 @@ module riscv #(
         is_load = 0;
         is_store = 0;
         is_jump = 0;
-        is_stoll = 0;
         fault = 0;
         fault_cause = 0;
         store_data = b;     

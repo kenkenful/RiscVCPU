@@ -208,6 +208,42 @@ module tb_regression;
             tick(); tick();
             check(dut.regfile[3] === 32'hdeadbeef && !trap,"reset cancels pending WB");
         end
+        if (`CPU_LEVEL >= 5 && `CPU_LEVEL <= 7) begin
+            // Every straight-line instruction enters EX on consecutive clocks.
+            setup(i_inst(0,2,7'h03),32'h100,0);
+            dut.dmem0.mem[64] = 41;
+            dut.imem0.mem[1] = 32'h00118213; // addi x4,x3,1: immediate load-use
+            dut.imem0.mem[2] = 32'h003202b3; // add x5,x4,x3: both forwarding paths
+            dut.imem0.mem[3] = 32'h0050a223; // sw x5,4(x1): store-data forwarding
+            dut.imem0.mem[4] = 32'h0040a303; // lw x6,4(x1)
+            dut.imem0.mem[5] = 32'h00300393; // addi x7,x0,3: no rs2 dependency
+            dut.imem0.mem[6] = 32'h00100073;
+            while (dut.valid_ex !== 1) tick();
+            for (integer j=0;j<6;j=j+1) begin
+                check(dut.valid_ex && dut.pc_ex === 4*j,"consecutive EX cycles");
+                tick();
+            end
+            run_to_trap(3,24);
+            check(dut.regfile[3] === 41 && dut.regfile[4] === 42 && dut.regfile[5] === 83 &&
+                  dut.regfile[6] === 83 && dut.regfile[7] === 3 && dut.dmem0.mem[65] === 83,
+                  "dependent sequence without stalls");
+        end
+        if (`CPU_LEVEL == 4) begin
+            setup(i_inst(0,2,7'h03),32'h100,0);
+            dut.dmem0.mem[64] = 41;
+            dut.imem0.mem[1] = 32'h00118213; // addi x4,x3,1
+            dut.imem0.mem[2] = 32'h0040a223; // sw x4,4(x1)
+            dut.imem0.mem[3] = 32'h0040a283; // lw x5,4(x1)
+            dut.imem0.mem[4] = 32'h00100073;
+            while (dut.valid_ex !== 1) tick();
+            for (integer j=0;j<4;j=j+1) begin
+                check(dut.valid_ex && dut.pc_ex === 4*j,"CPU4 consecutive execution cycles");
+                tick();
+            end
+            run_to_trap(3,16);
+            check(dut.regfile[3] === 41 && dut.regfile[4] === 42 &&
+                  dut.regfile[5] === 42 && dut.dmem0.mem[65] === 42,"CPU4 load-use-store-load");
+        end
         // Capacity boundaries are different from CPU0.
         setup(s_inst(0,0),32'h1ffff,32'h80);
         dut.dmem0.mem[32767] = 32'h11223344;

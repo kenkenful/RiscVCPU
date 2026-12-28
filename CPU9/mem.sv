@@ -5,7 +5,6 @@ module mem #(
 )(
     clk,
     reset,
-   reset,
     is_jump,
     is_stoll,
     pc,
@@ -50,10 +49,11 @@ module mem #(
     end
     
     // load
-    always_ff@(posedge clk) begin
-      if (is_load && mem_addr >= 0 && mem_addr < 4096) load_data <= mem[mem_addr];
+    always_ff @(posedge clk) begin
+        if (is_load && mem_addr < 2**addr_width)
+            load_data <= mem[mem_addr];
     end
-    
+
     // store
     always_ff@(posedge clk)begin
       if (is_store && mem_addr >= 0 && mem_addr < 4096) begin

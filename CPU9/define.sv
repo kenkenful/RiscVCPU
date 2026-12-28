@@ -58,6 +58,9 @@ typedef struct packed{
     reg i_rem   ;
     reg i_remu  ;
 
+    reg uses_rs1;
+    reg uses_rs2;
+
 }de_ex_pipeline_reg;
 
 

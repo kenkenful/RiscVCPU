@@ -1,8 +1,6 @@
 `default_nettype none
 `include "define.sv"
 
-`define UART_TX_ADDR 32'h20020
-
 module riscv #(
     parameter MEM_FILE = "/home/ttt/Desktop/riscv/RISCV/RISCV.srcs/sources_1/new/soft/test.hex"
 )(
@@ -18,6 +16,7 @@ module riscv #(
     input wire reset;           // reset
     output reg uart_en;
     output reg [7:0] uart_tx_data;
+    localparam [31:0] UART_TX_ADDR = 32'h00020020;
     output reg trap;
     output reg [3:0] trap_cause;
     reg valid_de, valid_ex;
@@ -50,7 +49,7 @@ module riscv #(
     // fetch 
     mem #(.MEM_FILE(MEM_FILE)) mem0(
         .clk(clk),
-        .reset(reset || stopping || fault),
+        .reset(reset),
         .is_jump(is_jump),
         .is_stoll(is_stoll),
         .pc(pc),
@@ -103,82 +102,106 @@ module riscv #(
 
     always_comb begin
       de = '0;
-        opcode    = inst[6:0];  
-        funct3    = inst[14:12];
-        funct7    = inst[31:25];
-        sign      = inst[31];
-        imm       = inst[31:20];
-        
-        rs1_de       = inst[19:15];
-        rs2_de       = inst[24:20];
-        rd_de        = inst[11:7];
-        broffset_de  = {{19{sign}}, inst[31], inst[7], inst[30:25], inst[11:8], 1'b0};
-        simm_de      = {{20{sign}}, inst[31:20]};                                   
-        stimm_de     = {{20{sign}}, inst[31:25], inst[11:7]};                        
-        uimm_de      = {inst[31:12],12'h0};                                          
-        shamt_de     = inst[24:20]; 
-        jaloffset_de = {{11{sign}}, inst[31], inst[19:12], inst[20], inst[30:21], 1'b0}; // jal
+      opcode    = inst[6:0];  
+      funct3    = inst[14:12];
+      funct7    = inst[31:25];
+      sign      = inst[31];
+      imm       = inst[31:20];
+      
+      rs1_de       = inst[19:15];
+      rs2_de       = inst[24:20];
+      rd_de        = inst[11:7];
+      broffset_de  = {{19{sign}}, inst[31], inst[7], inst[30:25], inst[11:8], 1'b0};
+      simm_de      = {{20{sign}}, inst[31:20]};                                   
+      stimm_de     = {{20{sign}}, inst[31:25], inst[11:7]};                        
+      uimm_de      = {inst[31:12],12'h0};                                          
+      shamt_de     = inst[24:20]; 
+      jaloffset_de = {{11{sign}}, inst[31], inst[19:12], inst[20], inst[30:21], 1'b0}; // jal
+      // forwarding 
+      a_de = (rs1_de == 0) ? 0 : (is_write_back_wb & (rd_wb == rs1_de)) ? write_back_data : regfile[rs1_de]; 
+      b_de = (rs2_de == 0) ? 0 : (is_write_back_wb & (rd_wb == rs2_de)) ? write_back_data : regfile[rs2_de];  
 
-        // forwarding 
-        a_de = (rs1_de == 0) ? 0 : (is_write_back_wb & (rd_wb == rs1_de)) ? write_back_data : regfile[rs1_de]; 
-        b_de = (rs2_de == 0) ? 0 : (is_write_back_wb & (rd_wb == rs2_de)) ? write_back_data : regfile[rs2_de];  
+      de.i_auipc  = (opcode == 7'b0010111);
+      de.i_lui    = (opcode == 7'b0110111);
+      de.i_jal    = (opcode == 7'b1101111);
+      de.i_jalr   = (opcode == 7'b1100111) & (funct3 == 3'b000);
+      de.i_beq    = (opcode == 7'b1100011) & (funct3 == 3'b000);
+      de.i_bne    = (opcode == 7'b1100011) & (funct3 == 3'b001);
+      de.i_blt    = (opcode == 7'b1100011) & (funct3 == 3'b100);
+      de.i_bge    = (opcode == 7'b1100011) & (funct3 == 3'b101);
+      de.i_bltu   = (opcode == 7'b1100011) & (funct3 == 3'b110);
+      de.i_bgeu   = (opcode == 7'b1100011) & (funct3 == 3'b111);
+      de.i_lb     = (opcode == 7'b0000011) & (funct3 == 3'b000);
+      de.i_lh     = (opcode == 7'b0000011) & (funct3 == 3'b001);
+      de.i_lw     = (opcode == 7'b0000011) & (funct3 == 3'b010);
+      de.i_lbu    = (opcode == 7'b0000011) & (funct3 == 3'b100);
+      de.i_lhu    = (opcode == 7'b0000011) & (funct3 == 3'b101);
+      de.i_sb     = (opcode == 7'b0100011) & (funct3 == 3'b000);
+      de.i_sh     = (opcode == 7'b0100011) & (funct3 == 3'b001);
+      de.i_sw     = (opcode == 7'b0100011) & (funct3 == 3'b010);
+      de.i_addi   = (opcode == 7'b0010011) & (funct3 == 3'b000);
+      de.i_slti   = (opcode == 7'b0010011) & (funct3 == 3'b010);
+      de.i_sltiu  = (opcode == 7'b0010011) & (funct3 == 3'b011);
+      de.i_xori   = (opcode == 7'b0010011) & (funct3 == 3'b100);
+      de.i_ori    = (opcode == 7'b0010011) & (funct3 == 3'b110);
+      de.i_andi   = (opcode == 7'b0010011) & (funct3 == 3'b111);
+      de.i_slli   = (opcode == 7'b0010011) & (funct3 == 3'b001) & (funct7 == 7'b0000000);
+      de.i_srli   = (opcode == 7'b0010011) & (funct3 == 3'b101) & (funct7 == 7'b0000000);
+      de.i_srai   = (opcode == 7'b0010011) & (funct3 == 3'b101) & (funct7 == 7'b0100000);
+      de.i_add    = (opcode == 7'b0110011) & (funct3 == 3'b000) & (funct7 == 7'b0000000);
+      de.i_sub    = (opcode == 7'b0110011) & (funct3 == 3'b000) & (funct7 == 7'b0100000);
+      de.i_sll    = (opcode == 7'b0110011) & (funct3 == 3'b001) & (funct7 == 7'b0000000);
+      de.i_slt    = (opcode == 7'b0110011) & (funct3 == 3'b010) & (funct7 == 7'b0000000);
+      de.i_sltu   = (opcode == 7'b0110011) & (funct3 == 3'b011) & (funct7 == 7'b0000000);
+      de.i_xor    = (opcode == 7'b0110011) & (funct3 == 3'b100) & (funct7 == 7'b0000000);
+      de.i_srl    = (opcode == 7'b0110011) & (funct3 == 3'b101) & (funct7 == 7'b0000000);
+      de.i_sra    = (opcode == 7'b0110011) & (funct3 == 3'b101) & (funct7 == 7'b0100000);
+      de.i_or     = (opcode == 7'b0110011) & (funct3 == 3'b110) & (funct7 == 7'b0000000);
+      de.i_and    = (opcode == 7'b0110011) & (funct3 == 3'b111) & (funct7 == 7'b0000000);
+      de.i_fence  = (opcode == 7'b0001111) & (rd_de == 5'b00000) & (funct3 == 3'b000) & (rs1_de == 5'b00000) & (inst[31:28] == 4'b0000);
+      de.i_fencei = (opcode == 7'b0001111) & (rd_de == 5'b00000) & (funct3 == 3'b001) & (rs1_de == 5'b00000) & (imm == 12'b000000000000);
+      de.i_ecall  = (opcode == 7'b1110011) & (rd_de == 5'b00000) & (funct3 == 3'b000) & (rs1_de == 5'b00000) & (imm == 12'b000000000000);
+      de.i_ebreak = (opcode == 7'b1110011) & (rd_de == 5'b00000) & (funct3 == 3'b000) & (rs1_de == 5'b00000) & (imm == 12'b000000000001);
+      de.i_csrrw  = (opcode == 7'b1110011) & (funct3 == 3'b001);
+      de.i_csrrs  = (opcode == 7'b1110011) & (funct3 == 3'b010);
+      de.i_csrrc  = (opcode == 7'b1110011) & (funct3 == 3'b011);
+      de.i_csrrwi = (opcode == 7'b1110011) & (funct3 == 3'b101);
+      de.i_csrrsi = (opcode == 7'b1110011) & (funct3 == 3'b110);
+      de.i_csrrci = (opcode == 7'b1110011) & (funct3 == 3'b111);
+      de.i_mul    = (opcode == 7'b0110011) & (funct3 == 3'b000) & (funct7 == 7'b0000001);
+      de.i_mulh   = (opcode == 7'b0110011) & (funct3 == 3'b001) & (funct7 == 7'b0000001);
+      de.i_mulhsu = (opcode == 7'b0110011) & (funct3 == 3'b010) & (funct7 == 7'b0000001);
+      de.i_mulhu  = (opcode == 7'b0110011) & (funct3 == 3'b011) & (funct7 == 7'b0000001);
+      de.i_div    = (opcode == 7'b0110011) & (funct3 == 3'b100) & (funct7 == 7'b0000001);
+      de.i_divu   = (opcode == 7'b0110011) & (funct3 == 3'b101) & (funct7 == 7'b0000001);
+      de.i_rem    = (opcode == 7'b0110011) & (funct3 == 3'b110) & (funct7 == 7'b0000001);
+      de.i_remu   = (opcode == 7'b0110011) & (funct3 == 3'b111) & (funct7 == 7'b0000001);
 
+      // rs1 を使用する命令
+      case (opcode)
+        7'b1100111, // JALR
+        7'b1100011, // BRANCH
+        7'b0000011, // LOAD
+        7'b0100011, // STORE
+        7'b0010011, // OP-IMM
+        7'b0110011: // OP (R-type / M-ext)
+            de.uses_rs1 = 1'b1;
+        7'b1110011: // SYSTEM (csrrw, csrrs, csrrc のみ rs1 を使用)
+            de.uses_rs1 = (funct3 != 3'b000) && (funct3[2] == 1'b0);
+        default:
+            de.uses_rs1 = 1'b0;
+      endcase
 
-        de.i_auipc  = (opcode == 7'b0010111);
-        de.i_lui    = (opcode == 7'b0110111);
-        de.i_jal    = (opcode == 7'b1101111);
-        de.i_jalr   = (opcode == 7'b1100111) & (funct3 == 3'b000);
-        de.i_beq    = (opcode == 7'b1100011) & (funct3 == 3'b000);
-        de.i_bne    = (opcode == 7'b1100011) & (funct3 == 3'b001);
-        de.i_blt    = (opcode == 7'b1100011) & (funct3 == 3'b100);
-        de.i_bge    = (opcode == 7'b1100011) & (funct3 == 3'b101);
-        de.i_bltu   = (opcode == 7'b1100011) & (funct3 == 3'b110);
-        de.i_bgeu   = (opcode == 7'b1100011) & (funct3 == 3'b111);
-        de.i_lb     = (opcode == 7'b0000011) & (funct3 == 3'b000);
-        de.i_lh     = (opcode == 7'b0000011) & (funct3 == 3'b001);
-        de.i_lw     = (opcode == 7'b0000011) & (funct3 == 3'b010);
-        de.i_lbu    = (opcode == 7'b0000011) & (funct3 == 3'b100);
-        de.i_lhu    = (opcode == 7'b0000011) & (funct3 == 3'b101);
-        de.i_sb     = (opcode == 7'b0100011) & (funct3 == 3'b000);
-        de.i_sh     = (opcode == 7'b0100011) & (funct3 == 3'b001);
-        de.i_sw     = (opcode == 7'b0100011) & (funct3 == 3'b010);
-        de.i_addi   = (opcode == 7'b0010011) & (funct3 == 3'b000);
-        de.i_slti   = (opcode == 7'b0010011) & (funct3 == 3'b010);
-        de.i_sltiu  = (opcode == 7'b0010011) & (funct3 == 3'b011);
-        de.i_xori   = (opcode == 7'b0010011) & (funct3 == 3'b100);
-        de.i_ori    = (opcode == 7'b0010011) & (funct3 == 3'b110);
-        de.i_andi   = (opcode == 7'b0010011) & (funct3 == 3'b111);
-        de.i_slli   = (opcode == 7'b0010011) & (funct3 == 3'b001) & (funct7 == 7'b0000000);
-        de.i_srli   = (opcode == 7'b0010011) & (funct3 == 3'b101) & (funct7 == 7'b0000000);
-        de.i_srai   = (opcode == 7'b0010011) & (funct3 == 3'b101) & (funct7 == 7'b0100000);
-        de.i_add    = (opcode == 7'b0110011) & (funct3 == 3'b000) & (funct7 == 7'b0000000);
-        de.i_sub    = (opcode == 7'b0110011) & (funct3 == 3'b000) & (funct7 == 7'b0100000);
-        de.i_sll    = (opcode == 7'b0110011) & (funct3 == 3'b001) & (funct7 == 7'b0000000);
-        de.i_slt    = (opcode == 7'b0110011) & (funct3 == 3'b010) & (funct7 == 7'b0000000);
-        de.i_sltu   = (opcode == 7'b0110011) & (funct3 == 3'b011) & (funct7 == 7'b0000000);
-        de.i_xor    = (opcode == 7'b0110011) & (funct3 == 3'b100) & (funct7 == 7'b0000000);
-        de.i_srl    = (opcode == 7'b0110011) & (funct3 == 3'b101) & (funct7 == 7'b0000000);
-        de.i_sra    = (opcode == 7'b0110011) & (funct3 == 3'b101) & (funct7 == 7'b0100000);
-        de.i_or     = (opcode == 7'b0110011) & (funct3 == 3'b110) & (funct7 == 7'b0000000);
-        de.i_and    = (opcode == 7'b0110011) & (funct3 == 3'b111) & (funct7 == 7'b0000000);
-        de.i_fence  = (opcode == 7'b0001111) & (rd_de == 5'b00000) & (funct3 == 3'b000) & (rs1_de == 5'b00000) & (inst[31:28] == 4'b0000);
-        de.i_fencei = (opcode == 7'b0001111) & (rd_de == 5'b00000) & (funct3 == 3'b001) & (rs1_de == 5'b00000) & (imm == 12'b000000000000);
-        de.i_ecall  = (opcode == 7'b1110011) & (rd_de == 5'b00000) & (funct3 == 3'b000) & (rs1_de == 5'b00000) & (imm == 12'b000000000000);
-        de.i_ebreak = (opcode == 7'b1110011) & (rd_de == 5'b00000) & (funct3 == 3'b000) & (rs1_de == 5'b00000) & (imm == 12'b000000000001);
-        de.i_csrrw  = (opcode == 7'b1110011) & (funct3 == 3'b001);
-        de.i_csrrs  = (opcode == 7'b1110011) & (funct3 == 3'b010);
-        de.i_csrrc  = (opcode == 7'b1110011) & (funct3 == 3'b011);
-        de.i_csrrwi = (opcode == 7'b1110011) & (funct3 == 3'b101);
-        de.i_csrrsi = (opcode == 7'b1110011) & (funct3 == 3'b110);
-        de.i_csrrci = (opcode == 7'b1110011) & (funct3 == 3'b111);
-        de.i_mul    = (opcode == 7'b0110011) & (funct3 == 3'b000) & (funct7 == 7'b0000001);
-        de.i_mulh   = (opcode == 7'b0110011) & (funct3 == 3'b001) & (funct7 == 7'b0000001);
-        de.i_mulhsu = (opcode == 7'b0110011) & (funct3 == 3'b010) & (funct7 == 7'b0000001);
-        de.i_mulhu  = (opcode == 7'b0110011) & (funct3 == 3'b011) & (funct7 == 7'b0000001);
-        de.i_div    = (opcode == 7'b0110011) & (funct3 == 3'b100) & (funct7 == 7'b0000001);
-        de.i_divu   = (opcode == 7'b0110011) & (funct3 == 3'b101) & (funct7 == 7'b0000001);
-        de.i_rem    = (opcode == 7'b0110011) & (funct3 == 3'b110) & (funct7 == 7'b0000001);
-        de.i_remu   = (opcode == 7'b0110011) & (funct3 == 3'b111) & (funct7 == 7'b0000001);
+      // rs2 を使用する命令
+      case (opcode)
+        7'b1100011, // BRANCH
+        7'b0100011, // STORE
+        7'b0110011: // OP (R-type / M-ext)
+            de.uses_rs2 = 1'b1;
+        default:
+            de.uses_rs2 = 1'b0;
+      endcase
+
     end
 
     // DECODE/EXECUTE pipline reg
@@ -267,8 +290,14 @@ module riscv #(
     reg [4:0] rmem_ex;
     reg [31:0] mem_addr_ex;
     reg [31:0] store_data_ex;
+
+    reg is_mmio_ex;                                    
+
+    reg hazard_rs1;
+    reg hazard_rs2;
     
     always_comb begin                                      
+
         fault = 0;
         fault_cause = 0;
         alu_out_ex = 0;                                             
@@ -285,12 +314,23 @@ module riscv #(
         is_jump = 0;
         store_data_ex = 0;
 
+        is_mmio_ex = 0;
+
+        hazard_rs1 = 0;
+        hazard_rs2 = 0;
+
+
         // forwarding 
         a = (rs1_ex == 0) ? 0 : (!is_load_mem & is_write_back_mem & (rd_mem == rs1_ex)) ? alu_out_mem : (is_write_back_wb & (rd_wb == rs1_ex)) ? write_back_data : a_ex;
         b = (rs2_ex == 0) ? 0 : (!is_load_mem & is_write_back_mem & (rd_mem == rs2_ex)) ? alu_out_mem : (is_write_back_wb & (rd_wb == rs2_ex)) ? write_back_data : b_ex;
         
         // stoll
-        is_stoll = valid_ex && is_load_mem && (rd_mem != 0) && ((rd_mem == rs1_ex) || (rd_mem == rs2_ex));
+        //is_stoll = valid_ex && is_load_mem && (rd_mem != 0) && ((rd_mem == rs1_ex) || (rd_mem == rs2_ex));
+
+        hazard_rs1 = ex.uses_rs1 && (rd_mem == rs1_ex);
+        hazard_rs2 = ex.uses_rs2 && (rd_mem == rs2_ex);
+
+        is_stoll = valid_ex && is_load_mem && (rd_mem != 0) && (hazard_rs1 || hazard_rs2);
 
         case (1'b1)
             ex.i_add: begin                                   
@@ -443,7 +483,7 @@ module riscv #(
                 default: store_data_ex = 0;
               endcase
 
-              if(alu_out_ex == `UART_TX_ADDR) begin
+              if(alu_out_ex == UART_TX_ADDR) begin
                    is_store_ex = 0;
                    uart_en = 1'b1;
                    uart_tx_data = store_data_ex[7:0];
@@ -602,15 +642,19 @@ module riscv #(
         endcase
 
         // Reject misaligned accesses instead of silently rounding the address down.
+        // Only SB to the UART transmit register is a supported MMIO access.
+        is_mmio_ex = ex.i_sb && (alu_out_ex == UART_TX_ADDR);
+
         if ((is_load_ex || is_store_ex) &&
             (((ex.i_lh || ex.i_lhu || ex.i_sh) && alu_out_ex[0]) ||
              ((ex.i_lw || ex.i_sw) && (alu_out_ex[1:0] != 0)))) begin
             fault = 1;
             fault_cause = is_store_ex ? 6 : 4;
-        end else if ((is_load_ex || is_store_ex) && (alu_out_ex[31:14] != 0)) begin
+        end else if ((is_load_ex || is_store_ex) && !is_mmio_ex && (alu_out_ex[31:14] != 0)) begin
             fault = 1;
             fault_cause = is_store_ex ? 7 : 5;
         end
+
         if (is_jump && (jump_addr[1:0] != 0)) begin
             fault = 1;
             fault_cause = 0;

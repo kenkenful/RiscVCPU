@@ -1,0 +1,142 @@
+
+test.elf:     file format elf32-littleriscv
+
+
+Disassembly of section .text:
+
+00000000 <_start>:
+   0:	0080006f          	j	8 <init_reg>
+
+00000004 <_end>:
+   4:	0000006f          	j	4 <_end>
+
+00000008 <init_reg>:
+   8:	00000093          	li	ra,0
+   c:	00000113          	li	sp,0
+  10:	00000193          	li	gp,0
+  14:	00000213          	li	tp,0
+  18:	00000293          	li	t0,0
+  1c:	00000313          	li	t1,0
+  20:	00000393          	li	t2,0
+  24:	00000413          	li	s0,0
+  28:	00000493          	li	s1,0
+  2c:	00000513          	li	a0,0
+  30:	00000593          	li	a1,0
+  34:	00000613          	li	a2,0
+  38:	00000693          	li	a3,0
+  3c:	00000713          	li	a4,0
+  40:	00000793          	li	a5,0
+  44:	00000813          	li	a6,0
+  48:	00000893          	li	a7,0
+  4c:	00000913          	li	s2,0
+  50:	00000993          	li	s3,0
+  54:	00000a13          	li	s4,0
+  58:	00000a93          	li	s5,0
+  5c:	00000b13          	li	s6,0
+  60:	00000b93          	li	s7,0
+  64:	00000c13          	li	s8,0
+  68:	00000c93          	li	s9,0
+  6c:	00000d13          	li	s10,0
+  70:	00000d93          	li	s11,0
+  74:	00000e13          	li	t3,0
+  78:	00000e93          	li	t4,0
+  7c:	00000f13          	li	t5,0
+  80:	00000f93          	li	t6,0
+  84:	00004137          	lui	sp,0x4
+
+00000088 <call_main>:
+  88:	008000ef          	jal	90 <main>
+  8c:	f79ff06f          	j	4 <_end>
+
+00000090 <main>:
+  90:	fe010113          	addi	sp,sp,-32 # 3fe0 <__bss_end+0x3e74>
+  94:	00112e23          	sw	ra,28(sp)
+  98:	00812c23          	sw	s0,24(sp)
+  9c:	02010413          	addi	s0,sp,32
+  a0:	00a00513          	li	a0,10
+  a4:	058000ef          	jal	fc <fib>
+  a8:	fea42623          	sw	a0,-20(s0)
+  ac:	00000793          	li	a5,0
+  b0:	00078513          	mv	a0,a5
+  b4:	01c12083          	lw	ra,28(sp)
+  b8:	01812403          	lw	s0,24(sp)
+  bc:	02010113          	addi	sp,sp,32
+  c0:	00008067          	ret
+
+000000c4 <add>:
+  c4:	fe010113          	addi	sp,sp,-32
+  c8:	00112e23          	sw	ra,28(sp)
+  cc:	00812c23          	sw	s0,24(sp)
+  d0:	02010413          	addi	s0,sp,32
+  d4:	fea42623          	sw	a0,-20(s0)
+  d8:	feb42423          	sw	a1,-24(s0)
+  dc:	fec42703          	lw	a4,-20(s0)
+  e0:	fe842783          	lw	a5,-24(s0)
+  e4:	00f707b3          	add	a5,a4,a5
+  e8:	00078513          	mv	a0,a5
+  ec:	01c12083          	lw	ra,28(sp)
+  f0:	01812403          	lw	s0,24(sp)
+  f4:	02010113          	addi	sp,sp,32
+  f8:	00008067          	ret
+
+000000fc <fib>:
+  fc:	fe010113          	addi	sp,sp,-32
+ 100:	00112e23          	sw	ra,28(sp)
+ 104:	00812c23          	sw	s0,24(sp)
+ 108:	00912a23          	sw	s1,20(sp)
+ 10c:	02010413          	addi	s0,sp,32
+ 110:	fea42623          	sw	a0,-20(s0)
+ 114:	fec42703          	lw	a4,-20(s0)
+ 118:	00100793          	li	a5,1
+ 11c:	00e7c663          	blt	a5,a4,128 <fib+0x2c>
+ 120:	00100793          	li	a5,1
+ 124:	0300006f          	j	154 <fib+0x58>
+ 128:	fec42783          	lw	a5,-20(s0)
+ 12c:	fff78793          	addi	a5,a5,-1
+ 130:	00078513          	mv	a0,a5
+ 134:	fc9ff0ef          	jal	fc <fib>
+ 138:	00050493          	mv	s1,a0
+ 13c:	fec42783          	lw	a5,-20(s0)
+ 140:	ffe78793          	addi	a5,a5,-2
+ 144:	00078513          	mv	a0,a5
+ 148:	fb5ff0ef          	jal	fc <fib>
+ 14c:	00050793          	mv	a5,a0
+ 150:	00f487b3          	add	a5,s1,a5
+ 154:	00078513          	mv	a0,a5
+ 158:	01c12083          	lw	ra,28(sp)
+ 15c:	01812403          	lw	s0,24(sp)
+ 160:	01412483          	lw	s1,20(sp)
+ 164:	02010113          	addi	sp,sp,32
+ 168:	00008067          	ret
+
+Disassembly of section .riscv.attributes:
+
+00000000 <.riscv.attributes>:
+   0:	1b41                	.insn	2, 0x1b41
+   2:	0000                	.insn	2, 0x
+   4:	7200                	.insn	2, 0x7200
+   6:	7369                	.insn	2, 0x7369
+   8:	01007663          	bgeu	zero,a6,14 <init_reg+0xc>
+   c:	0011                	.insn	2, 0x0011
+   e:	0000                	.insn	2, 0x
+  10:	1004                	.insn	2, 0x1004
+  12:	7205                	.insn	2, 0x7205
+  14:	3376                	.insn	2, 0x3376
+  16:	6932                	.insn	2, 0x6932
+  18:	7032                	.insn	2, 0x7032
+  1a:	0031                	.insn	2, 0x0031
+
+Disassembly of section .comment:
+
+00000000 <.comment>:
+   0:	3a434347          	.insn	4, 0x3a434347
+   4:	2820                	.insn	2, 0x2820
+   6:	36343067          	.insn	4, 0x36343067
+   a:	3639                	.insn	2, 0x3639
+   c:	6664                	.insn	2, 0x6664
+   e:	3930                	.insn	2, 0x3930
+  10:	2029                	.insn	2, 0x2029
+  12:	3431                	.insn	2, 0x3431
+  14:	322e                	.insn	2, 0x322e
+  16:	302e                	.insn	2, 0x302e
+	...

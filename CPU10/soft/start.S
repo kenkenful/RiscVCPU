@@ -47,6 +47,16 @@ init_reg:
 	li  x31, 0
 	li	sp, user_stack_top
 
+    # Initialize BSS before entering C (including test counters).
+    la t0, __bss_start
+    la t1, __bss_end
+.Lclear_bss:
+    bgeu t0, t1, .Lbss_done
+    sw zero, 0(t0)
+    addi t0, t0, 4
+    j .Lclear_bss
+.Lbss_done:
+
 call_main:
 	call  main
    	j  _end

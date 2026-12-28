@@ -9,6 +9,10 @@
 `define DATA_LIMIT 32'h20000
 `define UART_ADDR 32'h20000010
 `endif
+`ifdef DECODE_BRANCH
+`undef UART_ADDR
+`define UART_ADDR 32'h20000010
+`endif
 `timescale 1ns/1ps
 module tb_regression;
     reg clk = 1, reset = 1;
@@ -139,6 +143,17 @@ module tb_regression;
         run_to_trap(3,4);
         check(uart_count == 1 && last_uart === 8'h5a && `DMEM[4] === 32'h11223344,
               "UART does not alias RAM");
+        if (`CPU_LEVEL == 8 || `CPU_LEVEL == 9 || `CPU_LEVEL == 92) begin
+            // UART supports byte stores only; reads and wider stores must fault.
+            fault_test(i_inst(0,0,7'h03),`UART_ADDR,0,5);
+            fault_test(i_inst(0,4,7'h03),`UART_ADDR,0,5);
+            fault_test(i_inst(0,1,7'h03),`UART_ADDR,0,5);
+            fault_test(i_inst(0,5,7'h03),`UART_ADDR,0,5);
+            fault_test(i_inst(0,2,7'h03),`UART_ADDR,0,5);
+            fault_test(s_inst(0,1),`UART_ADDR,32'h5a,7);
+            fault_test(s_inst(0,2),`UART_ADDR,32'h5a,7);
+            fault_test(s_inst(1,0),`UART_ADDR,32'h5a,7);
+        end
         fault_test(i_inst(1,1,7'h03),32'h100,0,4);
         fault_test(i_inst(3,5,7'h03),32'h100,0,4);
         fault_test(i_inst(2,2,7'h03),32'h100,0,4);
@@ -265,6 +280,47 @@ module tb_regression;
         run_to_trap(3,12);
         check(dut.regfile[3] === 7,"FENCE.I refetches modified instruction");
 `endif
+`ifdef DECODE_BRANCH
+        // A younger branch waiting on a load must not swallow an older FENCE.I redirect.
+        setup(i_inst(0,2,7'h03),32'h100,0);
+        `DMEM[64] = 0;
+        `IMEM[1] = 32'h0000100f;
+        `IMEM[2] = 32'h00018463; // beq x3,x0,+8
+        `IMEM[3] = 32'hffffffff;
+        `IMEM[4] = 32'h00100073;
+        run_to_trap(3,16);
+
+        // ADDI's immediate bits coincide with x3 but do not read rs2.
+        setup(i_inst(0,2,7'h03),32'h100,0);
+        `DMEM[64] = 7;
+        `IMEM[1] = 32'h00300213; // addi x4,x0,3
+        `IMEM[2] = 32'h00100073;
+        begin
+            integer stalls;
+            stalls = 0;
+            while (!trap) begin
+                if (dut.is_stoll) stalls = stalls + 1;
+                tick();
+            end
+            check(stalls == 0 && dut.regfile[4] === 3,"immediate does not cause false rs2 hazard");
+        end
+`endif
+        if (`CPU_LEVEL == 8) begin
+            // Immediate bits must not create a false dependency on rs2.
+            setup(i_inst(0,2,7'h03),32'h100,0);
+            `DMEM[64] = 7;
+            `IMEM[1] = 32'h00300213; // addi x4,x0,3
+            `IMEM[2] = 32'h00100073;
+            begin
+                integer stalls;
+                stalls = 0;
+                while (!trap) begin
+                    if (dut.is_stoll) stalls = stalls + 1;
+                    tick();
+                end
+                check(stalls == 0 && dut.regfile[4] === 3,"immediate avoids false load hazard");
+            end
+        end
         $display("CPU%0d PASS: %0d checks",`CPU_LEVEL,checks);
         $finish;
     end
