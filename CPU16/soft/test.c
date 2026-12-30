@@ -1,11 +1,9 @@
+#include <stdint.h>
+
 #define UART_BASE        0x20000000u
 #define UART_TX_ADDR     (UART_BASE + 0x04u)
 #define UART_STATUS_ADDR (UART_BASE + 0x08u)
 #define UART_TX_FULL     (1u << 3)
-
-int fib(int n);
-int add(int a, int b);
-void print(int value);
 
 // AXI UART Liteの送信FIFOに空きができるまで待ち、1文字を書き込みます。
 static void uart_putc(char c)
@@ -13,30 +11,6 @@ static void uart_putc(char c)
     while (*(volatile unsigned int *)UART_STATUS_ADDR & UART_TX_FULL) {
     }
     *(volatile unsigned int *)UART_TX_ADDR = (unsigned char)c;
-}
-
-// 整数を10進数の文字列に変換して送信します。0と負数にも対応します。
-void print(int value)
-{
-    char digits[10];
-    unsigned int number = (unsigned int)value;
-    int count = 0;
-
-    if (value < 0) {
-        uart_putc('-');
-        // unsignedで計算することで、最小の負数も扱えます。
-        number = 0u - number;
-    }
-
-    do {
-        digits[count++] = (char)('0' + number % 10u);
-        number /= 10u;
-    } while (number != 0u);
-
-    // 下位桁から保存した文字を逆順に送信します。
-    while (count > 0) {
-        uart_putc(digits[--count]);
-    }
 }
 
 static void uart_puts(const char *message)
@@ -61,6 +35,51 @@ static int ddr_test(void)
     return *low == 0x1234cc78u && *high == 0xa5a55a5au;
 }
 
+enum { TASK_COUNT = 3, STACK_WORDS = 128 };
+
+struct context_frame {
+    uint32_t saved_registers[12];
+    uintptr_t return_address;
+    uint32_t padding[3];
+};
+
+_Static_assert(sizeof(struct context_frame) == 64, "context.S frame size");
+
+struct task_stack {
+    uint32_t space[STACK_WORDS - sizeof(struct context_frame) / sizeof(uint32_t)];
+    struct context_frame start_frame;
+};
+
+static struct task_stack stacks[TASK_COUNT] __attribute__((aligned(16)));
+static struct context_frame *saved_sp[TASK_COUNT], *main_sp;
+
+extern void switch_context(struct context_frame **next, struct context_frame **current);
+
+// 初回は保存フレームの復帰アドレスから起動し、次回は切り替えの直後から再開する。
+void task1(void)
+{
+    for (;;) {
+        uart_puts("TASK A\r\n");
+        switch_context(&saved_sp[1], &saved_sp[0]);
+    }
+}
+
+void task2(void)
+{
+    for (;;) {
+        uart_puts("TASK B\r\n");
+        switch_context(&saved_sp[2], &saved_sp[1]);
+    }
+}
+
+void task3(void)
+{
+    for (;;) {
+        uart_puts("TASK C\r\n");
+        switch_context(&saved_sp[0], &saved_sp[2]);
+    }
+}
+
 int main(void)
 {
     if (!ddr_test()) {
@@ -68,22 +87,12 @@ int main(void)
         return 1;
     }
     uart_puts("DDR OK\r\n");
-    int num = fib(10);
 
-    print(num);
-    uart_putc('\r');
-    uart_putc('\n');
+    void (*const task_entry[TASK_COUNT])(void) = { task1, task2, task3 };
+    for (unsigned i = 0; i < TASK_COUNT; ++i) {
+        stacks[i].start_frame.return_address = (uintptr_t)task_entry[i];
+        saved_sp[i] = &stacks[i].start_frame;
+    }
+    switch_context(&saved_sp[0], &main_sp);
     return 0;
-}
-
-int add(int a, int b)
-{
-    return a + b;
-}
-
-// 元の定義を維持します。fib(0)=1、fib(1)=1なのでfib(10)=89です。
-int fib(int n)
-{
-    if (n <= 1) return 1;
-    return fib(n - 1) + fib(n - 2);
 }

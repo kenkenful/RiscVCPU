@@ -13,11 +13,12 @@ ddr_app_base=0x20020000
 
 # test.cをDDRの0x20020000から実行するRAW SDカード用イメージにします。
 "$gcc" -march=rv32i -mabi=ilp32 -c start.S -o "$build_dir/start.o"
+"$gcc" -march=rv32i -mabi=ilp32 -c context.S -o "$build_dir/context.o"
 "$gcc" -march=rv32i -mabi=ilp32 -Os -msmall-data-limit=0 -ffreestanding -fno-builtin \
     -ffunction-sections -fdata-sections -fstack-usage -c test.c -o "$build_dir/test.o"
 "${prefix}ld" -m elf32lriscv --no-relax --gc-sections -static \
     --defsym=__ram_origin="$ddr_app_base" --defsym=__ram_length=0x4000 --defsym=__stack_size=1024 \
-    "$build_dir/start.o" "$build_dir/test.o" "$libgcc" -T link.ld -o "$build_dir/test.elf"
+    "$build_dir/start.o" "$build_dir/context.o" "$build_dir/test.o" "$libgcc" -T link.ld -o "$build_dir/test.elf"
 "${prefix}objcopy" -O binary "$build_dir/test.elf" "$build_dir/test.sd.bin"
 
 # boot.cはBRAMの0x0000から実行します。
