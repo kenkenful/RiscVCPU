@@ -3,9 +3,7 @@
 module top #(
     parameter IMEM_FILE = "/home/ttt/Desktop/riscv/RISCV/RISCV.srcs/sources_1/new/soft/code.hex",
     parameter DMEM_FILE = "/home/ttt/Desktop/riscv/RISCV/RISCV.srcs/sources_1/new/soft/data.hex",
-    parameter AXI_MMIO = 1'b1,
-    parameter [31:0] MMIO_BASE = 32'h20000000,
-    parameter [31:0] MMIO_MASK = 32'hffff0000
+    parameter AXI_MMIO = 1'b1
 ) (
     // Clock
     (* X_INTERFACE_INFO = "xilinx.com:signal:clock:1.0 clk CLK" *)
@@ -102,7 +100,7 @@ module top #(
     wire [31:0] mmio_addr, mmio_wdata, mmio_rdata;
     wire [3:0] mmio_wstrb;
 
-    riscv #(.AXI_MMIO(AXI_MMIO), .MMIO_BASE(MMIO_BASE), .MMIO_MASK(MMIO_MASK)) riscv_0 (
+    riscv #(.AXI_MMIO(AXI_MMIO)) riscv_0 (
         .mmio_valid(mmio_valid),
         .mmio_write(mmio_write),
         .mmio_addr(mmio_addr),

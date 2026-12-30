@@ -4,8 +4,6 @@
 
 module riscv #(
     parameter AXI_MMIO = 1'b0,
-    parameter [31:0] MMIO_BASE = 32'h20000000,
-    parameter [31:0] MMIO_MASK = 32'hffff0000,
     parameter MEM_FILE = "test.hex"
 )(
       clk,
@@ -23,6 +21,10 @@ module riscv #(
       mmio_error,
       mmio_rdata
     );
+
+    // AXI UART Liteのアドレス範囲は0x20000000～0x2000ffff。
+    localparam [31:0] MMIO_BASE = 32'h20000000;
+    localparam [31:0] MMIO_MASK = 32'hffff0000;
     
     input wire clk;             // clock 
     input wire reset;           // reset

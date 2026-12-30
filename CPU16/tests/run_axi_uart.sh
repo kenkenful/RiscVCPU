@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 build_dir=$(mktemp -d)
 trap 'rm -rf "$build_dir"' EXIT
-cp CPU16/soft/{make,boot.c,link.ld,start.S,test.c} "$build_dir/"
+cp CPU16/soft/{make,boot.c,link.ld,start.S,context.S,test.c} "$build_dir/"
 SD_BOOT_LBA=23 "$build_dir/make"
 "${IVERILOG:-iverilog}" -g2012 -I CPU16 -s tb -o "$build_dir/sim" \
     CPU16/{axi_mmio,mdiv,riscv,mem,ddr_cache}.sv CPU16/top.v CPU16/tb.v CPU16/tests/tb_axi_uart.sv \

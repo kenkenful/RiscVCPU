@@ -5,10 +5,8 @@
 // ALU・CSR・AMOの結果は、現在の命令を終える立ち上がりで確定します。
 
 module riscv #(
-    parameter AXI_MMIO = 1'b0,
-    parameter [31:0] MMIO_BASE = 32'h20000000,
-    parameter [31:0] MMIO_MASK = 32'hffff0000
-) (
+    parameter AXI_MMIO = 1'b0
+)(
     clk,
     reset,
     uart_en,
@@ -30,6 +28,10 @@ module riscv #(
     mmio_error,
     mmio_rdata
 );
+
+    // AXI UART Liteのアドレス範囲は0x20000000～0x2000ffff。
+    localparam [31:0] MMIO_BASE = 32'h20000000;
+    localparam [31:0] MMIO_MASK = 32'hffff0000;
 
     // 外部メモリとの接続。クロック同期・非同期の動作は各メモリ側で維持します。
     output wire [31:0] imem_pc;

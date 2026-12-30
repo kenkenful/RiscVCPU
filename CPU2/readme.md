@@ -83,7 +83,6 @@ CPUの`reset`はHigh有効です。AXI IPの`aresetn`にはLow有効のリセッ
 
 Address EditorでAXI UART Liteのベースを`0x20000000`へ配置します。
 CPUのMMIOデコード範囲は既定で`0x20000000`〜`0x2000ffff`です。
-ベースを変更するときは`top`の`MMIO_BASE`/`MMIO_MASK`とソフト側も合わせてください。
 
 | UART Liteレジスタ | CPUから見たアドレス |
 | --- | --- |

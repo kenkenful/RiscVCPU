@@ -2,7 +2,7 @@
 
 各CPUの `top` は、32ビットAXI4-Liteマスター `m_axi` を公開します。
 既定のMMIO範囲は `0x20000000`〜`0x2000ffff` です。
-`MMIO_BASE` と `MMIO_MASK` で変更できます。
+CPU3〜CPU12ではこの範囲をRTL内で固定しています。
 
 - CPU3〜CPU13（CPU9_2を含む）は、命令と通常データを従来の内蔵RAMで扱い、MMIOアクセスを共通の `CPU0/axi_mmio.sv` に渡します。Vivadoには対象CPUのRTLに加えて、このファイルを登録し、`top.sv` をトップにします。
 - CPU14はBRAMから起動し、`m_axi`をDDRの命令フェッチ・データアクセスとUART・SPIのMMIOで共用します。Nexys A7の接続とアドレスは [CPU14のREADME](../../CPU14/readme.md) を参照してください。

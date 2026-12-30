@@ -26,7 +26,11 @@ module tb_sd_ddr;
     reg [7:0] image [0:16383];
     reg [31:0] ddr [0:16383];
     integer image_size, blocks = 0, fetches = 0, uart_count = 0;
-    string expected_uart = "BOOT: SD to DDR start\015\012BOOT: SD to DDR complete\015\012DDR OK\015\01289\015\012";
+    string expected_uart = "BOOT: SD to DDR start\015\012BOOT: SD to DDR complete\015\012DDR OK\015\012TASK A\015\012TASK B\015\012TASK C\015\012TASK A\015\012TASK B\015\012TASK C\015\012TASK A\015\012TASK B\015\012TASK C\015\012";
+    string boot_uart = "BOOT: SD to DDR start\015\012BOOT: SD to DDR complete\015\012DDR OK\015\012";
+    localparam TASK_LINE_BYTES = 8;
+    localparam TASK_COUNT = 3;
+    reg [31:0] task_sp [0:TASK_COUNT-1];
     integer cpu_fetches = 0, data_reads = 0;
     integer error_mode = 0;
     wire ddr_fetch = dut.riscv_0.fetch_ddr;
@@ -124,19 +128,21 @@ module tb_sd_ddr;
             $finish;
         end
         if (error_mode == 0) begin
-            wait (uart_count == expected_uart.len());
+            // DDRの初回フェッチを待ち、起動コードが.bssとタスクスタックを使う前に転送を検査する。
+            wait (fetches != 0);
             for (integer i = 0; i < image_size; i = i + 1)
                 if (ddr[i/4][8*(i%4)+:8] !== image[i])
                     $fatal(1, "Wrong copied byte at %0d", i);
             for (integer i = image_size; i < ((image_size+511)/512)*512; i = i + 1)
                 if (ddr[i/4][8*(i%4)+:8] !== 0) $fatal(1, "SD sector padding was copied");
-            if (blocks != (image_size+511)/512 || fetches == 0 ||
+            wait (uart_count == expected_uart.len());
+            if (blocks != (image_size+511)/512 ||
                 ddr[4096] !== 32'h1234cc78 || ddr[12288] !== 32'ha5a55a5a)
                 $fatal(1, "DDR data test or DDR instruction fetch missing");
 
             if (cpu_fetches <= fetches)
                 $fatal(1, "Expected DDR instruction fetches to hit in cache");
-            $display("PASS: SD boot, DDR execution and UART 89 (DDR fetches: %0d AXI, %0d CPU)",
+            $display("PASS: SD boot, DDR execution and three rounds of task switching (DDR fetches: %0d AXI, %0d CPU)",
                      fetches, cpu_fetches);
             $finish;
         end
@@ -191,6 +197,24 @@ module tb_sd_ddr;
                     end
                     32'h20010068: sd_transfer(wdata[7:0]);
                     32'h20000004: begin
+                        // 行の先頭でSPを確認し、別スタックへの切り替えと同じSPへの復帰を検証する。
+                        if (error_mode == 0 && uart_count >= boot_uart.len() &&
+                            (uart_count - boot_uart.len()) % TASK_LINE_BYTES == 0) begin
+                            integer line, task_index;
+                            line = (uart_count - boot_uart.len()) / TASK_LINE_BYTES;
+                            task_index = line % TASK_COUNT;
+                            if (line < TASK_COUNT) begin
+                                if (dut.riscv_0.regfile[2][3:0] !== 0 ||
+                                    dut.riscv_0.regfile[2] < 32'h20020000 ||
+                                    dut.riscv_0.regfile[2] >= 32'h20024000)
+                                    $fatal(1, "Invalid DDR task stack pointer");
+                                for (integer earlier = 0; earlier < task_index; earlier = earlier + 1)
+                                    if (task_sp[earlier] == dut.riscv_0.regfile[2])
+                                        $fatal(1, "Task stack was reused");
+                                task_sp[task_index] <= dut.riscv_0.regfile[2];
+                            end else if (task_sp[task_index] !== dut.riscv_0.regfile[2])
+                                $fatal(1, "Task did not resume on its own stack");
+                        end
                         if (wdata[7:0] !== expected_uart[uart_count])
                             $fatal(1, "Unexpected UART byte %h at %0d", wdata[7:0], uart_count);
                         if (uart_count == 0 && dut.riscv_0.pc >= 32'h4000)

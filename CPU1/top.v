@@ -1,9 +1,7 @@
 `default_nettype none
 
 module top #(
-    parameter MEM_FILE = "test.hex",
-    parameter [31:0] MMIO_BASE = 32'h20000000,
-    parameter [31:0] MMIO_MASK = 32'hffff0000
+    parameter MEM_FILE = "test.hex"
 ) (
     // Clock
     (* X_INTERFACE_INFO = "xilinx.com:signal:clock:1.0 clk CLK" *)
@@ -89,9 +87,7 @@ module top #(
     wire [3:0] mmio_wstrb;
     // uart_en/uart_tx_dataは互換用です。AXIモードでは常に0になります。
     riscv #(.MEM_FILE(MEM_FILE),
-            .AXI_MMIO(1'b1),  // AXIモード有効化
-            .MMIO_BASE(MMIO_BASE),
-            .MMIO_MASK(MMIO_MASK)) riscv_0 (
+            .AXI_MMIO(1'b1)) riscv_0 (
         .clk(clk),
         .reset(reset),
         .uart_en(uart_en),
