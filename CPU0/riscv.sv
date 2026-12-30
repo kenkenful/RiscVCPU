@@ -3,14 +3,25 @@
 `define UART_TX_ADDR 32'h20020
 
 module riscv #(
-    parameter MEM_FILE = "/home/ttt/Desktop/riscv/RISCV/RISCV.srcs/sources_1/new/soft/test.hex"
+    parameter AXI_MMIO = 1'b0,
+    parameter [31:0] MMIO_BASE = 32'h20000000,
+    parameter [31:0] MMIO_MASK = 32'hffff0000,
+    parameter MEM_FILE = "test.hex"
 )(
       clk,
       reset,
       uart_en,
       uart_tx_data,
       trap,
-      trap_cause
+      trap_cause,
+      mmio_valid,
+      mmio_write,
+      mmio_addr,
+      mmio_wdata,
+      mmio_wstrb,
+      mmio_ready,
+      mmio_error,
+      mmio_rdata
     );
     
     input wire clk;             // clock 
@@ -20,12 +31,21 @@ module riscv #(
     // Sticky fault indication; reset is the only way to resume (no privileged ISA).
     output reg trap;
     output reg [3:0] trap_cause;
+    // AXI自体は外部ラッパーで処理します。応答まで現在の命令を保持します。
+    output wire mmio_valid, mmio_write;
+    output wire [31:0] mmio_addr, mmio_wdata;
+    output wire [3:0] mmio_wstrb;
+    input wire mmio_ready, mmio_error;
+    input wire [31:0] mmio_rdata;
+    reg mmio_access;
+    wire mmio_wait = mmio_valid && !mmio_ready;
+    assign mmio_valid = mmio_access && !reset && !trap;
     reg fault;
     reg [3:0] fault_cause;
     
     // Distributed RAM
     localparam data_width = 32;
-    localparam addr_width = 14;
+    localparam addr_width = 8;
      
     reg [data_width-1:0] mem [2**addr_width-1:0];  // instruction and data melmory
     
@@ -50,7 +70,7 @@ module riscv #(
             if (fault) begin
                 trap <= 1;
                 trap_cause <= fault_cause;
-            end else pc <= next_pc;
+            end else if (!mmio_wait) pc <= next_pc;
         end
     end
     
@@ -152,8 +172,15 @@ module riscv #(
     reg is_store;
     reg is_write_back;
     reg [31:0] alu_out;
+
+    assign mmio_write = i_sb || i_sh || i_sw;
+    assign mmio_addr = {alu_out[31:2], 2'b00};
+    assign mmio_wdata = store_data;
+    assign mmio_wstrb = wmem;
+
   
     always_comb begin        
+        mmio_access = 0;
         alu_out = 0;         
         mem_addr  = 0;       
         is_write_back = 0;   
@@ -320,7 +347,7 @@ module riscv #(
                 default: store_data = 0;
               endcase
               
-              if(alu_out == `UART_TX_ADDR) begin
+              if(!AXI_MMIO && alu_out == `UART_TX_ADDR) begin
                    is_store = 0; // MMIO must not write the RAM array.
                    uart_en = 1;
                    uart_tx_data = store_data[7:0];
@@ -487,7 +514,8 @@ module riscv #(
              ((i_lw || i_sw) && (alu_out[1:0] != 0)))) begin
             fault = 1;
             fault_cause = is_store ? 6 : 4;
-        end else if ((is_load || is_store) && (alu_out[31:addr_width+2] != 0)) begin
+        end else if ((is_load || is_store) && (alu_out[31:addr_width+2] != 0) &&
+                     !(AXI_MMIO && ((alu_out & MMIO_MASK) == MMIO_BASE))) begin
             fault = 1;
             fault_cause = is_store ? 7 : 5;
         end
@@ -498,6 +526,14 @@ module riscv #(
         if (!fetch_valid) begin
             fault = 1;
             fault_cause = (pc[1:0] != 0) ? 0 : 1;
+        end
+
+        // MMIOはRAMから分離し、AXIのエラー応答をアクセス例外として停止します。
+        mmio_access = AXI_MMIO && (is_load || is_store) && !fault &&
+                      ((alu_out & MMIO_MASK) == MMIO_BASE);
+        if (mmio_access && mmio_ready && mmio_error) begin
+            fault = 1;
+            fault_cause = is_store ? 7 : 5;
         end
 
         // No architectural side effects during reset, after a halt, or on a fault.
@@ -513,7 +549,7 @@ module riscv #(
     end
 
     // load
-    wire [31:0] read_word = (mem_addr < 2**addr_width)
+    wire [31:0] read_word = mmio_access ? mmio_rdata : (mem_addr < 2**addr_width)
         ? mem[mem_addr[addr_width-1:0]] : 32'b0;
     reg [31:0] load_data;  
 
@@ -543,7 +579,7 @@ module riscv #(
     
     // store
     always_ff@(posedge clk)begin
-        if (!reset && !trap && !fault && is_store) begin
+        if (!reset && !trap && !fault && !mmio_access && is_store) begin
             for (integer lane = 0; lane < 4; lane = lane + 1)
                 if (wmem[lane])
                     mem[mem_addr][8*lane +: 8] <= store_data[8*lane +: 8];
@@ -554,7 +590,7 @@ module riscv #(
 
     // write back
     always_ff @ (posedge clk) begin
-        if (!reset && !trap && !fault && is_write_back && (rd != 0)) begin                 // rd = 0 is zero register, so cannot write back.
+        if (!reset && !trap && !fault && !mmio_wait && is_write_back && (rd != 0)) begin                 // rd = 0 is zero register, so cannot write back.
             regfile[rd] <= write_back_data;                 
         end
     end

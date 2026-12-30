@@ -5,23 +5,22 @@ module tb;
     localparam  STEP            = 10;
 
     reg         SYSCLK;  //125MHz
-    reg         SYSRST;  
-    
+    reg         SYSRST;
+
     always begin
         SYSCLK = 0; #(SYSSTEP / 2);
         SYSCLK = 1; #(SYSSTEP / 2);
     end
-    
+
     initial begin
-        SYSRST = 0; #(SYSSTEP *10);
-        SYSRST = 1; #(SYSSTEP);
+        SYSRST = 1; #(SYSSTEP *10);
         SYSRST = 0;
     end
-    
+
     top top(
         .clk(SYSCLK),
         .reset(SYSRST)
-    
+
     );
 
 endmodule

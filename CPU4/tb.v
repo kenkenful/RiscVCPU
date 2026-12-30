@@ -37,7 +37,7 @@ module tb;
         SYSRST = 0;
     end
     
-    top top(
+    top #(.AXI_MMIO(1'b0)) top(
         .clk(SYSCLK),
         .reset(SYSRST)
     

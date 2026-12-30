@@ -40,3 +40,14 @@ LR.Wはrs2=0だけを有効とします。AMOとLR/SCの排他性・予約は、
 
 `tests/run.sh` は基本命令に加えてCSRのマスク・権限・書き込み抑止、64ビットタイマーの
 上位アクセス、割り込み無効時の計時とMTIP、M/Uの割り込み、不正LRを検査します。
+
+### トップ階層とメモリの接続
+
+`top.sv` は `riscv_0` の命令ポートとデータポートを共有RAMの `mem0` へ直接接続します。
+VivadoにはRAM本体の `mem.sv` を登録します。初期化用HEXは `top` の `MEM_FILE` で指定します。
+
+除算・剰余命令（DIV/DIVU/REM/REMU）は、共通の `CPU1/mdiv.sv` を使用します。
+Vivadoのプロジェクトにもこのファイルを登録してください。
+
+VivadoでのAXI4-Lite接続、UART Liteのアドレス設定、MMIO回帰テストは
+[AXI4-Lite MMIOの手順](../tests/axi_mmio/readme.md) を参照してください。

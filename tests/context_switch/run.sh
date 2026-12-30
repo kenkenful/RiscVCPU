@@ -3,6 +3,12 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 cc=${RISCV_GCC:-/opt/riscv/bin/riscv32-unknown-elf-gcc}
 prefix=${cc%gcc}
+cpu=${1:-10}
+case "$cpu" in 10|13) ;; *) exit 1 ;; esac
+defines=()
+if [[ $cpu == 13 ]]; then
+    defines+=(-DPIPELINED_UNIFIED)
+fi
 build_dir=$(mktemp -d)
 trap 'rm -rf "$build_dir"' EXIT
 "$cc" -march=rv32ima_zicsr -mabi=ilp32 -O0 -msmall-data-limit=0 -ffreestanding \
@@ -21,8 +27,8 @@ PY
 end_pc=$(awk '$3=="_end" {print $1}' "$build_dir/symbols")
 fib_pc=$(awk '$3=="fib" {print $1}' "$build_dir/symbols")
 timer_pc=$(awk '$3=="Timer" {print $1}' "$build_dir/symbols")
-"${IVERILOG:-iverilog}" -g2012 -I CPU10 -s tb_context -o "$build_dir/sim" \
-    CPU10/riscv.sv CPU10/mem.sv tests/context_switch/tb.sv \
+"${IVERILOG:-iverilog}" -g2012 -I "CPU$cpu" "${defines[@]}" -s tb_context -o "$build_dir/sim" \
+    CPU0/axi_mmio.sv CPU1/mdiv.sv "CPU$cpu/riscv.sv" "CPU$cpu/mem.sv" "CPU$cpu/top.sv" tests/context_switch/tb.sv \
     2> "$build_dir/compile.log" || { cat "$build_dir/compile.log"; exit 1; }
 "${VVP:-vvp}" "$build_dir/sim" +HEX="$build_dir/program.hex" +END="$end_pc" +FIB="$fib_pc" +TIMER="$timer_pc"
 

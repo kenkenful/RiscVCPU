@@ -6,7 +6,8 @@ module tb_regression;
     wire [7:0] uart_tx_data;
     wire [3:0] trap_cause;
     integer checks = 0;
-    riscv #(.MEM_FILE("")) dut (.*);
+    riscv #(.MEM_FILE("")) dut (.clk(clk), .reset(reset), .uart_en(uart_en),
+        .uart_tx_data(uart_tx_data), .trap(trap), .trap_cause(trap_cause));
 
     function automatic [31:0] r_inst(input [6:0] f7, input [2:0] f3);
         r_inst = {f7, 5'd2, 5'd1, f3, 5'd3, 7'h33};
@@ -143,6 +144,16 @@ module tb_regression;
         fault_test(i_inst(2,2,7'h03), 32'h100, 0, 4);
         fault_test(s_inst(1,1), 32'h100, 0, 6);
         fault_test(s_inst(2,2), 32'h100, 0, 6);
+        // 1 KiBの最終ワードは有効、直後の0x400は範囲外です。
+        setup(s_inst(0,2), 32'h3fc, 32'h12345678);
+        tick();
+        check(!trap && dut.mem[255] === 32'h12345678, "last RAM word store");
+        setup(i_inst(0,2,7'h03), 32'h3fc, 0);
+        dut.mem[255] = 32'h12345678;
+        tick();
+        check(!trap && dut.regfile[3] === 32'h12345678, "last RAM word load");
+        fault_test(i_inst(0,2,7'h03), 32'h400, 0, 5);
+        fault_test(s_inst(0,2), 32'h400, 0, 7);
         fault_test(i_inst(0,2,7'h03), 32'h10000, 0, 5);
         fault_test(s_inst(0,2), 32'h10000, 0, 7);
         fault_test(32'h00000073, 0, 0, 11);

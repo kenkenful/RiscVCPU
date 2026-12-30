@@ -2,68 +2,99 @@
 
 `define UART_TX_ADDR 32'h20020
 
-module riscv(
+module riscv #(
+    parameter AXI_MMIO = 1'b0,
+    parameter [31:0] MMIO_BASE = 32'h20000000,
+    parameter [31:0] MMIO_MASK = 32'hffff0000,
+    parameter MEM_FILE = "test.hex"
+)(
       clk,
       reset,
       uart_en,
-      uart_tx_data
+      uart_tx_data,
+      trap,
+      trap_cause,
+      mmio_valid,
+      mmio_write,
+      mmio_addr,
+      mmio_wdata,
+      mmio_wstrb,
+      mmio_ready,
+      mmio_error,
+      mmio_rdata
     );
 
-    input wire clk;             
-    input wire reset;           
+    input wire clk;             // clock
+    input wire reset;           // reset
     output reg uart_en;
     output reg [7:0] uart_tx_data;
-    
+    // Sticky fault indication; reset is the only way to resume (no privileged ISA).
+    output reg trap;
+    output reg [3:0] trap_cause;
+    // AXI自体は外部ラッパーで処理します。応答まで現在の命令を保持します。
+    output wire mmio_valid, mmio_write;
+    output wire [31:0] mmio_addr, mmio_wdata;
+    output wire [3:0] mmio_wstrb;
+    input wire mmio_ready, mmio_error;
+    input wire [31:0] mmio_rdata;
+    reg mmio_access;
+    wire div_wait;
+    wire mmio_wait = mmio_valid && !mmio_ready;
+    assign mmio_valid = mmio_access && !reset && !trap;
+    reg fault;
+    reg [3:0] fault_cause;
 
-    wire [31:0] inst;
-    reg [3:0] wmem;
-    reg [4:0] rmem;
-    reg [31:0] mem_addr;
-    reg [31:0] store_data;
-    reg [31:0] load_data;
-    wire [31:0] mem_out;
+    // Distributed RAM
+    localparam data_width = 32;
+    localparam addr_width = 8;
 
-    reg [31:0] pc;            
+    reg [data_width-1:0] mem [2**addr_width-1:0];  // instruction and data melmory
+
+    initial begin
+        if (MEM_FILE != "") $readmemh(MEM_FILE, mem);
+    end
+
+    reg [31:0] pc;
     reg [31:0] jump_addr;
-    reg is_jump;     
-          
+    reg is_jump;
+
     wire [31:0] pc_plus = pc + 4;
     wire [31:0] next_pc = (is_jump == 0) ? pc_plus : jump_addr;
-    
+
     // pc
     always_ff @ (posedge clk) begin
-        if (reset) pc <= 0;
-        else       pc <= next_pc;
+        if (reset) begin
+            pc <= 0;
+            trap <= 0;
+            trap_cause <= 0;
+        end else if (!trap) begin
+            if (fault) begin
+                trap <= 1;
+                trap_cause <= fault_cause;
+            end else if (!mmio_wait && !div_wait) pc <= next_pc;
+        end
     end
-    
-    // fetch, store/load
-    mem mem0(
-        .clk(clk),
-        .pc(pc),
-        .inst(inst),
-        .is_store(is_store),
-        .is_load(is_load),
-        .mem_addr(mem_addr),
-        .store_data(store_data),
-        .load_data(mem_out)
-    );
-    
+
+    // fetch
+    wire fetch_valid = (pc[31:addr_width+2] == 0) && (pc[1:0] == 0);
+    wire [31:0] inst = fetch_valid ? mem[pc[addr_width+1:2]] : 32'h00000013;
+
     // decode
-    wire [6:0] opcode = inst[6:0];  
-    wire [2:0] funct3  = inst[14:12]; 
-    wire [6:0] funct7  = inst[31:25]; 
-    wire [4:0] rd     = inst[11:7];  
-    wire [4:0] rs1     = inst[19:15]; 
-    wire [4:0] rs2     = inst[24:20]; 
+    wire [6:0] opcode = inst[6:0];
+    wire [2:0] funct3  = inst[14:12];
+    wire [6:0] funct7  = inst[31:25];
+    wire [4:0] rd     = inst[11:7];
+    wire [4:0] rs1     = inst[19:15];
+    wire [4:0] rs2     = inst[24:20];
     wire [4:0] shamt  = inst[24:20];
     wire sign   = inst[31];
     wire [11:0] imm    = inst[31:20];
 
-    wire   [31:0] broffset  = {{19{sign}},inst[31],inst[7],inst[30:25],inst[11:8],1'b0};   
-    wire   [31:0] simm      = {{20{sign}},inst[31:20]};                                    
-    wire   [31:0] stimm     = {{20{sign}},inst[31:25],inst[11:7]};                         
-    wire   [31:0] uimm      = {inst[31:12],12'h0};                                         
-    wire   [31:0] jaloffset = {{11{sign}},inst[31],inst[19:12],inst[20],inst[30:21],1'b0}; 
+    wire   [31:0] broffset  = {{19{sign}},inst[31],inst[7],inst[30:25],inst[11:8],1'b0};
+    wire   [31:0] simm      = {{20{sign}},inst[31:20]};
+    wire   [31:0] stimm     = {{20{sign}},inst[31:25],inst[11:7]};
+    wire   [31:0] uimm      = {inst[31:12],12'h0};
+    wire   [31:0] jaloffset = {{11{sign}},inst[31],inst[19:12],inst[20],inst[30:21],1'b0};
 
     wire i_auipc = (opcode == 7'b0010111);
     wire i_lui   = (opcode == 7'b0110111);
@@ -102,12 +133,12 @@ module riscv(
     wire i_sra   = (opcode == 7'b0110011) & (funct3 == 3'b101) & (funct7 == 7'b0100000);
     wire i_or    = (opcode == 7'b0110011) & (funct3 == 3'b110) & (funct7 == 7'b0000000);
     wire i_and   = (opcode == 7'b0110011) & (funct3 == 3'b111) & (funct7 == 7'b0000000);
-    
+
     wire i_fence  = (opcode == 7'b0001111) & (rd == 5'b00000) & (funct3 == 3'b000) & (rs1 == 5'b00000) & (inst[31:28] == 4'b0000);
     wire i_fencei = (opcode == 7'b0001111) & (rd == 5'b00000) & (funct3 == 3'b001) & (rs1 == 5'b00000) & (imm == 12'b000000000000);
     wire i_ecall  = (opcode == 7'b1110011) & (rd == 5'b00000) & (funct3 == 3'b000) & (rs1 == 5'b00000) & (imm == 12'b000000000000);
     wire i_ebreak = (opcode == 7'b1110011) & (rd == 5'b00000) & (funct3 == 3'b000) & (rs1 == 5'b00000) & (imm == 12'b000000000001);
-   
+
     // rv32 zicsr
     wire i_csrrw  = (opcode == 7'b1110011) & (funct3 == 3'b001);
     wire i_csrrs  = (opcode == 7'b1110011) & (funct3 == 3'b010);
@@ -115,8 +146,8 @@ module riscv(
     wire i_csrrwi = (opcode == 7'b1110011) & (funct3 == 3'b101);
     wire i_csrrsi = (opcode == 7'b1110011) & (funct3 == 3'b110);
     wire i_csrrci = (opcode == 7'b1110011) & (funct3 == 3'b111);
-    
-    // rv32
+
+    // rv32m
     wire i_mul    = (opcode == 7'b0110011) & (funct3 == 3'b000) & (funct7 == 7'b0000001);
     wire i_mulh   = (opcode == 7'b0110011) & (funct3 == 3'b001) & (funct7 == 7'b0000001);
     wire i_mulhsu = (opcode == 7'b0110011) & (funct3 == 3'b010) & (funct7 == 7'b0000001);
@@ -126,26 +157,56 @@ module riscv(
     wire i_rem    = (opcode == 7'b0110011) & (funct3 == 3'b110) & (funct7 == 7'b0000001);
     wire i_remu   = (opcode == 7'b0110011) & (funct3 == 3'b111) & (funct7 == 7'b0000001);
 
-    reg    [31:0] regfile [1:31];                          //  regfile[0] is zero register.
-   
-    wire   [31:0] a = (rs1==0) ? 0 : regfile[rs1];           //  index 0 is zero register, so return 0. 
-    wire   [31:0] b = (rs2==0) ? 0 : regfile[rs2];           //  index 0 is zero register, so return 0.
-    
-    // execute    
-    reg [63:0] mul;   
+    reg    [31:0] regfile [1:31];                  //  regfile[0] is zero register.
+
+    wire   [31:0] a = (rs1==0) ? 0 : regfile[rs1]; //  index 0 is zero register, so return 0.
+    wire   [31:0] b = (rs2==0) ? 0 : regfile[rs2]; //  index 0 is zero register, so return 0.
+
+    wire div_instruction = i_div || i_divu || i_rem || i_remu;
+    wire div_busy, div_done;
+    wire [31:0] div_quotient, div_remainder;
+    assign div_wait = div_instruction && !div_done;
+
+    // Holding PC keeps the instruction and rd stable until the result is ready.
+    mdiv divider (
+        .clk(clk),
+        .reset(reset),
+        .start(div_wait && !div_busy && !reset && !trap),
+        .signed_op(i_div || i_rem),
+        .dividend(a),
+        .divisor(b),
+        .busy(div_busy),
+        .done(div_done),
+        .quotient(div_quotient),
+        .remainder(div_remainder)
+    );
+
+    // execute
+    reg [31:0] store_data;
+    reg [31:0] mem_addr;
+    reg [3:0] wmem;
+    reg [4:0] rmem;
+
+    reg [63:0] mul;
     reg is_load;
     reg is_store;
-    
-    reg write_back;             
-    reg [31:0] alu_out;        
-    
-    always_comb begin                                      
-        alu_out = 0;        
-        mem_addr  = 0;      
-        write_back = 0;     
-        wmem = 0;           
+    reg is_write_back;
+    reg [31:0] alu_out;
+
+    assign mmio_write = i_sb || i_sh || i_sw;
+    assign mmio_addr = {alu_out[31:2], 2'b00};
+    assign mmio_wdata = store_data;
+    assign mmio_wstrb = wmem;
+
+
+    always_comb begin
+        mmio_access = 0;
+        alu_out = 0;
+        mem_addr  = 0;
+        is_write_back = 0;
+        wmem = 0;
         rmem = 0;
-        store_data = b;     
+        store_data = b;
         uart_en = 0;
         uart_tx_data = 0;
         jump_addr = 0;
@@ -153,138 +214,143 @@ module riscv(
         is_load = 0;
         is_store = 0;
         is_jump = 0;
-        
+        fault = 0;
+        fault_cause = 0;
+
         case (1'b1)
-            i_add: begin                                   // add
+            i_add: begin
               alu_out = a + b;
-              write_back = 1; 
-            end                           
+              is_write_back = 1;
+            end
 
-            i_sub: begin                                   // sub
+            i_sub: begin
               alu_out = a - b;
-              write_back = 1;                  
-            end                         
+              is_write_back = 1;
+            end
 
-            i_and: begin                                   // and
+            i_and: begin
               alu_out = a & b;
-              write_back = 1;                  
-            end                          
+              is_write_back = 1;
+            end
 
-            i_or: begin                                    // or
+            i_or: begin
               alu_out = a | b;
-              write_back = 1; 
+              is_write_back = 1;
             end
 
-            i_xor: begin                                   // xor
+            i_xor: begin
               alu_out = a ^ b;
-              write_back = 1;   
+              is_write_back = 1;
             end
-            
-            i_sll: begin                                   // sll
+
+            i_sll: begin
               alu_out = a << b[4:0];
-              write_back = 1; 
+              is_write_back = 1;
             end
 
-            i_srl: begin                                   // srl
+            i_srl: begin
               alu_out = a >> b[4:0];
-              write_back = 1; 
+              is_write_back = 1;
             end
 
-            i_sra: begin                                   // sra
+            i_sra: begin
               alu_out = $signed(a) >>> b[4:0];
-              write_back = 1; 
+              is_write_back = 1;
             end
 
-            i_slli: begin                                  // slli
+            i_slli: begin
               alu_out = a << shamt;
-              write_back = 1; 
+              is_write_back = 1;
             end
 
-            i_srli: begin                                  // srli
+            i_srli: begin
               alu_out = a >> shamt;
-              write_back = 1; 
+              is_write_back = 1;
             end
 
-            i_srai: begin                                  // srai
+            i_srai: begin
               alu_out = $signed(a) >>> shamt;
-              write_back = 1; 
+              is_write_back = 1;
             end
 
-            i_slt: begin                                   // slt
-              if ($signed(a) < $signed(b)) alu_out = 1; 
+            i_slt: begin
+              if ($signed(a) < $signed(b)) alu_out = 1;
+              is_write_back = 1;
             end
 
-            i_sltu: begin                                  // sltu
-              if ({1'b0,a} < {1'b0,b}) alu_out = 1; 
+            i_sltu: begin
+              if ({1'b0,a} < {1'b0,b}) alu_out = 1;
+              is_write_back = 1;
             end
 
-            i_addi: begin                                  // addi
+            i_addi: begin
               alu_out = a + simm;
-              write_back = 1; 
+              is_write_back = 1;
             end
 
-            i_andi: begin                                  // andi
+            i_andi: begin
               alu_out = a & simm;
-              write_back = 1; 
+              is_write_back = 1;
             end
 
-            i_ori: begin                                   // ori
+            i_ori: begin
               alu_out = a | simm;
-              write_back = 1; 
+              is_write_back = 1;
             end
 
             i_xori: begin                                  // xori
               alu_out = a ^ simm;
-              write_back = 1; 
+              is_write_back = 1;
             end
 
             i_slti: begin                                  // slti
-              if ($signed(a) < $signed(simm)) alu_out = 1; 
+              if ($signed(a) < $signed(simm)) alu_out = 1;
+              is_write_back = 1;
             end
 
             i_sltiu: begin                                 // sltiu
-              if ({1'b0,a} < {1'b0,simm}) 
-                alu_out = 1; 
-                end
+              if (a < simm) alu_out = 1;
+              is_write_back = 1;
+            end
 
             i_lw: begin                                    // load 4bytes
-              alu_out = a + simm;                        
+              alu_out = a + simm;
               mem_addr  = {2'b0, alu_out[31:2]};
-              rmem = 5'b01111;                             
-              write_back = 1;
-              is_load = 1;                       
-            end               
+              rmem = 5'b01111;
+              is_write_back = 1;
+              is_load = 1;
+            end
 
             i_lbu: begin                                   // load 1byte unsigned
-              alu_out = a + simm;                        
-              mem_addr  = {2'b0, alu_out[31:2]};              
+              alu_out = a + simm;
+              mem_addr  = {2'b0, alu_out[31:2]};
               rmem = 5'b00001 << alu_out[1:0];
-              write_back = 1;
-              is_load = 1;                     
+              is_write_back = 1;
+              is_load = 1;
             end
 
             i_lb: begin                                     // load 1byte
-              alu_out = a + simm;                         
+              alu_out = a + simm;
               mem_addr  = {2'b0, alu_out[31:2]};
               rmem = (5'b00001 << alu_out[1:0]) | 5'b10000;
-              write_back = 1; 
-              is_load = 1;                   
+              is_write_back = 1;
+              is_load = 1;
             end
 
             i_lhu: begin                                    // load 2bytes unsigned
-              alu_out = a + simm;                         
+              alu_out = a + simm;
               mem_addr  = {2'b0, alu_out[31:2]};
-              rmem = 5'b00011 << {alu_out[1],1'b0}; 
-              write_back = 1; 
-              is_load = 1;                   
+              rmem = 5'b00011 << {alu_out[1],1'b0};
+              is_write_back = 1;
+              is_load = 1;
             end
 
-            i_lh: begin                                     // load 2bytes 
-              alu_out = a + simm;                         
+            i_lh: begin                                     // load 2bytes
+              alu_out = a + simm;
               mem_addr  = {2'b0, alu_out[31:2]};
-              rmem = (5'b00011 << {alu_out[1],1'b0}) | 5'b10000; 
-              write_back = 1; 
-              is_load = 1;                 
+              rmem = (5'b00011 << {alu_out[1],1'b0}) | 5'b10000;
+              is_write_back = 1;
+              is_load = 1;
             end
 
             i_sb: begin                                    // 1 byte store
@@ -300,8 +366,9 @@ module riscv(
                 4'b1000: store_data = {b[7:0], 24'b0};
                 default: store_data = 0;
               endcase
-              
-              if(alu_out == `UART_TX_ADDR) begin
+
+              if(!AXI_MMIO && alu_out == `UART_TX_ADDR) begin
+                   is_store = 0; // MMIO must not write the RAM array.
                    uart_en = 1;
                    uart_tx_data = store_data[7:0];
               end
@@ -315,10 +382,10 @@ module riscv(
 
               case(wmem)
                 4'b0011: store_data = {16'b0, b[15:0]};
-                4'b1100: store_data = {b[15:0],16'b0};   
+                4'b1100: store_data = {b[15:0],16'b0};
                 default: store_data = 0;
               endcase
-              
+
             end
 
             i_sw: begin                                    // 4 bytes store
@@ -326,13 +393,14 @@ module riscv(
               mem_addr  = {2'b0, alu_out[31:2]};
               wmem = 4'b1111;                              // Which Byte position is it sorted to?
               is_store = 1;
+
             end
 
             i_beq: begin                                   // beq
               if (a == b) begin
                 alu_out = 1;
                 is_jump = 1;
-                jump_addr = pc + broffset; 
+                jump_addr = pc + broffset;
               end
             end
 
@@ -340,7 +408,7 @@ module riscv(
               if (a != b)begin
                alu_out = 1;
                is_jump = 1;
-               jump_addr = pc + broffset; 
+               jump_addr = pc + broffset;
               end
             end
 
@@ -348,7 +416,7 @@ module riscv(
               if ($signed(a) < $signed(b))begin
                 alu_out = 1;
                 is_jump = 1;
-                jump_addr = pc + broffset; 
+                jump_addr = pc + broffset;
               end
             end
 
@@ -356,7 +424,7 @@ module riscv(
               if ($signed(a) >= $signed(b))begin
                 alu_out = 1;
                 is_jump = 1;
-                jump_addr = pc + broffset; 
+                jump_addr = pc + broffset;
               end
             end
 
@@ -366,7 +434,7 @@ module riscv(
                 is_jump = 1;
                 jump_addr = pc + broffset;
               end
-               
+
             end
 
             i_bgeu: begin                                  // bgeu
@@ -375,112 +443,154 @@ module riscv(
                 is_jump = 1;
                 jump_addr = pc + broffset;
                end
-               
+
             end
 
             i_auipc: begin                                 // auipc
               alu_out = pc + uimm;
-              write_back = 1; 
+              is_write_back = 1;
             end
-              
+
             i_lui: begin                                   // lui
               alu_out = uimm;
-              write_back = 1; 
+              is_write_back = 1;
             end
 
-            i_jal: begin                                   
+            i_jal: begin
               alu_out = pc_plus;                       // set pc+4 to link register
-              write_back = 1;
-              jump_addr = pc + jaloffset; 
+              is_write_back = 1;
+              jump_addr = pc + jaloffset;
               is_jump = 1;
             end
 
-            i_jalr: begin                                  
+            i_jalr: begin
               alu_out = pc_plus;                       // set pc+4 to link register
-              write_back = 1;
-              jump_addr = (a + simm) & 32'hfffffffe; 
+              is_write_back = 1;
+              jump_addr = (a + simm) & 32'hfffffffe;
               is_jump = 1;
             end
-            
+
             i_mul: begin
                 mul = $signed(a) * $signed(b);
-                alu_out = mul[31:0]; 
-                write_back = 1;
+                alu_out = mul[31:0];
+                is_write_back = 1;
             end
-            
+
             i_mulh:begin
-                mul = $signed($signed(a) * $signed(b));
-                alu_out = mul[63:32]; 
-                write_back = 1;
-                
-            end
-            
-            i_mulhsu:begin
-                mul = $signed($signed(a) * $signed({1'b0, b}));
+                mul = $signed({{32{a[31]}}, a}) * $signed({{32{b[31]}}, b});
                 alu_out = mul[63:32];
-                write_back = 1;
+                is_write_back = 1;
+
             end
-            
+
+            i_mulhsu:begin
+                mul = $signed({{32{a[31]}}, a}) * $signed({32'b0, b});
+                alu_out = mul[63:32];
+                is_write_back = 1;
+            end
+
             i_mulhu:begin
                 mul = a * b;
                 alu_out = mul[63:32];
-                write_back = 1;
+                is_write_back = 1;
             end
-            
-            i_div:begin
-                alu_out = $signed($signed(a) / $signed(b));
-                write_back = 1;
+
+            i_div, i_divu, i_rem, i_remu: begin
+                alu_out = (i_rem || i_remu) ? div_remainder : div_quotient;
+                is_write_back = div_done;
             end
-            
-            i_divu:begin
-                alu_out = a / b;
-                write_back = 1;
-            end
-            
-            i_rem:begin
-                alu_out = $signed($signed(a) % $signed(b));
-                write_back = 1;
-            end
-            
-            i_remu:begin
-                alu_out = a % b;
-                write_back = 1;
-            end
-            default:;
- 
+            // Memory is synchronous for writes and has no cache or outstanding accesses.
+            i_fence, i_fencei: begin end
+            i_ecall: begin fault = 1; fault_cause = 11; end
+            i_ebreak: begin fault = 1; fault_cause = 3; end
+            // Includes CSR instructions: Zicsr is not implemented by this core.
+            default: begin fault = 1; fault_cause = 2; end
+        endcase
+
+        // Reject misaligned accesses instead of silently rounding the address down.
+        if ((is_load || is_store) &&
+            (((i_lh || i_lhu || i_sh) && alu_out[0]) ||
+             ((i_lw || i_sw) && (alu_out[1:0] != 0)))) begin
+            fault = 1;
+            fault_cause = is_store ? 6 : 4;
+        end else if ((is_load || is_store) && (alu_out[31:addr_width+2] != 0) &&
+                     !(AXI_MMIO && ((alu_out & MMIO_MASK) == MMIO_BASE))) begin
+            fault = 1;
+            fault_cause = is_store ? 7 : 5;
+        end
+        if (is_jump && (jump_addr[1:0] != 0)) begin
+            fault = 1;
+            fault_cause = 0;
+        end
+        if (!fetch_valid) begin
+            fault = 1;
+            fault_cause = (pc[1:0] != 0) ? 0 : 1;
+        end
+
+        // MMIOはRAMから分離し、AXIのエラー応答をアクセス例外として停止します。
+        mmio_access = AXI_MMIO && (is_load || is_store) && !fault &&
+                      ((alu_out & MMIO_MASK) == MMIO_BASE);
+        if (mmio_access && mmio_ready && mmio_error) begin
+            fault = 1;
+            fault_cause = is_store ? 7 : 5;
+        end
+
+        // No architectural side effects during reset, after a halt, or on a fault.
+        if (reset || trap || fault) begin
+            is_write_back = 0;
+            is_store = 0;
+            is_load = 0;
+            rmem = 0;
+            wmem = 0;
+            uart_en = 0;
+            uart_tx_data = 0;
+        end
+    end
+
+    // load
+    wire [31:0] read_word = mmio_access ? mmio_rdata : (mem_addr < 2**addr_width)
+        ? mem[mem_addr[addr_width-1:0]] : 32'b0;
+    reg [31:0] load_data;
+
+    always_comb begin
+        case (rmem)
+            // unsgigned 1 byte
+            5'b00001: load_data = {24'h0, read_word[7:0]};
+            5'b00010: load_data = {24'h0, read_word[15:8]};
+            5'b00100: load_data = {24'h0, read_word[23:16]};
+            5'b01000: load_data = {24'h0, read_word[31:24]};
+            // signed 1 byte
+            5'b10001: load_data = {{24{read_word[7]}}, read_word[7:0]};
+            5'b10010: load_data = {{24{read_word[15]}}, read_word[15:8]};
+            5'b10100: load_data = {{24{read_word[23]}}, read_word[23:16]};
+            5'b11000: load_data = {{24{read_word[31]}}, read_word[31:24]};
+            // unsigned 2 bytes
+            5'b00011: load_data = {16'h0, read_word[15:0]};
+            5'b01100: load_data = {16'h0, read_word[31:16]};
+            // signed 2 bytes
+            5'b10011: load_data = {{16{read_word[15]}}, read_word[15:0]};
+            5'b11100: load_data = {{16{read_word[31]}}, read_word[31:16]};
+            // 4 bytes
+            5'b01111: load_data = read_word;
+            default: load_data = 0;
         endcase
     end
 
-    always_comb begin
-        case (rmem) 
-            // unsgigned 1 byte
-            5'b00001: load_data = {24'h0, mem_out[7:0]};
-            5'b00010: load_data = {24'h0, mem_out[15:8]};
-            5'b00100: load_data = {24'h0, mem_out[23:16]};
-            5'b01000: load_data = {24'h0, mem_out[31:24]};
-            // signed 1 byte
-            5'b10001: load_data = {{24{mem_out[7]}},  mem_out[7:0]};
-            5'b10010: load_data = {{24{mem_out[15]}}, mem_out[15:8]};
-            5'b10100: load_data = {{24{mem_out[23]}}, mem_out[23:16]};
-            5'b11000: load_data = {{24{mem_out[31]}}, mem_out[31:24]};
-            // unsigned 2 bytes
-            5'b00011: load_data = {16'h0, mem_out[15:0]};  
-            5'b01100: load_data = {16'h0, mem_out[31:16]}; 
-            // signed 2 bytes
-            5'b10011: load_data = {{16{mem_out[15]}}, mem_out[15:0]};  
-            5'b11100: load_data = {{16{mem_out[31]}}, mem_out[31:16]}; 
-            // 4 bytes
-            5'b01111: load_data = mem_out;
-            default: load_data = 0;    
-        endcase
+    // store
+    always_ff@(posedge clk)begin
+        if (!reset && !trap && !fault && !mmio_access && is_store) begin
+            for (integer lane = 0; lane < 4; lane = lane + 1)
+                if (wmem[lane])
+                    mem[mem_addr][8*lane +: 8] <= store_data[8*lane +: 8];
+        end
     end
 
     wire [31:0] write_back_data = is_load ? load_data : alu_out;
 
     // write back
     always_ff @ (posedge clk) begin
-        if (write_back && (rd != 0)) begin                 // rd = 0 is zero register, so cannot write back.
-            regfile[rd] <= write_back_data;                 
+        if (!reset && !trap && !fault && !mmio_wait && is_write_back && (rd != 0)) begin                 // rd = 0 is zero register, so cannot write back.
+            regfile[rd] <= write_back_data;
         end
     end
 

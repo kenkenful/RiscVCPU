@@ -1,10 +1,24 @@
-riscv32-unknown-elf-gcc -march=rv32i  -c start.S -o start.o
-riscv32-unknown-elf-gcc -march=rv32i  -c test.c -o test.o
-riscv32-unknown-elf-ld -L /opt/riscv/lib/gcc/riscv32-unknown-elf/14.2.0 -lgcc -lgcov -L /opt/riscv/riscv32-unknown-elf/lib -lm  start.o test.o -T link.ld -static -o test.elf
-riscv32-unknown-elf-objcopy -O binary test.elf test.bin
-od -An -tx4 -w4 -v test.bin > test.hex
-riscv32-unknown-elf-objdump -D test.elf > test.dump
-
-
-#riscv32-unknown-elf-gcc -march=rv32i -fno-zero-initialized-in-bss -ffreestanding -fno-builtin -nostdlib -nodefaultlibs -nostartfiles -mstrict-align -c start.S -o start.o
-#riscv32-unknown-elf-gcc -march=rv32i -fno-zero-initialized-in-bss -ffreestanding -fno-builtin -nostdlib -nodefaultlibs -nostartfiles -mstrict-align -c test.c -o test.o
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+cc=${RISCV_GCC:-/opt/riscv/bin/riscv32-unknown-elf-gcc}
+prefix=${cc%gcc}
+# 1 KiBにコードと再帰スタックを収めるため、サイズ最適化を使用します。
+cflags=(-march=rv32i -mabi=ilp32 -Os -msmall-data-limit=0 -ffreestanding -fno-builtin
+        -ffunction-sections -fdata-sections -fstack-usage)
+"$cc" "${cflags[@]}" -c start.S -o start.o
+"$cc" "${cflags[@]}" -c test.c -o test.o
+"$cc" -march=rv32i -mabi=ilp32 -nostdlib -nostartfiles \
+    -Wl,--no-relax,--gc-sections,-Map=test.map -T link.ld start.o test.o -lgcc -o test.elf
+"${prefix}objcopy" -O binary test.elf test.bin
+python3 - <<'PY'
+from pathlib import Path
+binary = Path('test.bin').read_bytes()
+if len(binary) > 768:
+    raise SystemExit('CPU0: program overlaps stack')
+binary = binary.ljust(1024, b'\0')
+Path('test.hex').write_text(''.join(f'{int.from_bytes(binary[i:i+4], "little"):08x}\n'
+                                  for i in range(0, len(binary), 4)))
+PY
+"${prefix}objdump" -D test.elf > test.dump
+"${prefix}size" test.elf

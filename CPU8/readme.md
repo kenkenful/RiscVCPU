@@ -28,3 +28,13 @@ UARTは `define.sv` の `UART_TX_ADDR`（`0x20000010`）への `SB` に対応し
 ロード依存判定に使う `uses_rs1` / `uses_rs2` はパイプライン構造体で保持し、
 即値をレジスタ番号と誤認して不要なストールを起こすことを防ぎます。
 `CPU8/tests/run.sh` でUARTのアクセス種別と不要なストールの抑止を含めて検証できます。
+
+### トップ階層とメモリの接続
+
+`top.sv`で`riscv_0`、`imem_0`、`dmem_0`を生成します。`riscv.sv`はCPU本体とメモリ要求・応答ポートだけを持ち、HEXファイルの指定は`top`のパラメータで行います。
+
+除算・剰余命令（DIV/DIVU/REM/REMU）は、共通の `CPU1/mdiv.sv` を使用します。
+Vivadoのプロジェクトにもこのファイルを登録してください。
+
+VivadoでのAXI4-Lite接続、UART Liteのアドレス設定、MMIO回帰テストは
+[AXI4-Lite MMIOの手順](../tests/axi_mmio/readme.md) を参照してください。

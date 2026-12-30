@@ -1,10 +1,13 @@
-	.text
+	.section .text.start
 	.align 2
 	.global _start
 	.global _end
 	.extern main
 
-	stack_top = 0x4000
+	// スタック範囲はlink.ldで定義します（0x300〜0x3ff）。
+	.extern __stack_top
+	.extern __bss_start
+	.extern __bss_end
 
 _start:
 	j  init_reg
@@ -44,7 +47,16 @@ init_reg:
 	li  x29, 0
 	li  x30, 0
 	li  x31, 0
-	li	sp, stack_top
+	la  sp, __stack_top
+
+	// 未初期化のグローバル変数を0にします。
+	la  t0, __bss_start
+	la  t1, __bss_end
+clear_bss:
+	bgeu t0, t1, call_main
+	sw  zero, 0(t0)
+	addi t0, t0, 4
+	j   clear_bss
 
 call_main:
 	call  main

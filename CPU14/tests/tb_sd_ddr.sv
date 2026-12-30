@@ -1,0 +1,192 @@
+`timescale 1ns/1ps
+
+module tb_sd_ddr;
+    reg clk = 0, reset = 1, ddr_ready = 0;
+    always #5 clk = ~clk;
+    wire ddr_fault, uart_en;
+    wire [7:0] uart_tx_data;
+    wire [31:0] m_axi_awaddr, m_axi_wdata, m_axi_araddr;
+    wire [2:0] m_axi_awprot, m_axi_arprot;
+    wire [3:0] m_axi_wstrb;
+    wire m_axi_awvalid, m_axi_wvalid, m_axi_bready, m_axi_arvalid, m_axi_rready;
+    reg m_axi_bvalid = 0, m_axi_rvalid = 0;
+    wire [1:0] m_axi_bresp = 0;
+    reg [1:0] m_axi_rresp = 0;
+    reg [31:0] m_axi_rdata;
+    reg have_aw = 0, have_w = 0, have_ar = 0;
+    reg [31:0] awaddr, wdata, araddr;
+    reg [3:0] wstrb;
+    integer cycle = 0;
+    wire m_axi_awready = !have_aw && !m_axi_bvalid && cycle % 5 == 0;
+    wire m_axi_wready = !have_w && !m_axi_bvalid && cycle % 7 == 0;
+    wire m_axi_arready = !have_ar && !m_axi_rvalid && cycle % 4 == 0;
+    top dut (.*);
+
+    localparam [31:0] SD_LBA = 23;
+    reg [7:0] image [0:16383];
+    reg [31:0] ddr [0:16383];
+    integer image_size, blocks = 0, fetches = 0, uart_count = 0;
+    string expected_uart = "BOOT: SD to DDR start\015\012BOOT: SD to DDR complete\015\012DDR OK\015\01289\015\012";
+    reg inject_error = 0;
+
+    reg [7:0] packet [0:5], sd_rx;
+    reg sd_selected = 0, sd_pending = 0, sd_ready = 0;
+    integer sent = 0, incoming = 0, cmd = 0, clocks = 0;
+
+    task automatic sd_transfer(input [7:0] out);
+        if (sd_pending) $fatal(1, "SD RX FIFO not drained");
+        sd_pending = 1;
+        sd_rx = 8'hff;
+        if (!sd_selected) begin
+            if (out != 8'hff) $fatal(1, "Dummy clocks must keep MOSI high");
+            clocks = clocks + 8;
+        end else if (sent < 6) begin
+            packet[sent] = out;
+            sent = sent + 1;
+            if (sent == 6) begin
+                cmd = packet[0] & 8'h3f;
+                case (cmd)
+                    0: if (clocks < 74 || packet[5] != 8'h95) $fatal(1, "Invalid CMD0");
+                    8: if ({packet[3],packet[4],packet[5]} != 24'h01aa87) $fatal(1, "Invalid CMD8");
+                    41: if (packet[1] != 8'h40) $fatal(1, "Missing HCS");
+                    17: begin
+                        if ({packet[1],packet[2],packet[3],packet[4]} != SD_LBA + blocks)
+                            $fatal(1, "Wrong SD sector");
+                        blocks = blocks + 1;
+                    end
+                endcase
+            end
+        end else begin
+            case (cmd)
+                0, 55: if (incoming == 0) sd_rx = 1;
+                8: case (incoming)
+                    0, 3: sd_rx = 1;
+                    1, 2: sd_rx = 0;
+                    4: sd_rx = 8'haa;
+                endcase
+                41: if (incoming == 0) begin
+                    sd_rx = sd_ready ? 0 : 1;
+                    sd_ready = 1;
+                end
+                58: if (incoming < 5) sd_rx = incoming == 1 ? 8'hc0 : 0;
+                17: begin
+                    if (incoming == 0) sd_rx = 0;
+                    else if (incoming == 2) sd_rx = 8'hfe;
+                    else if (incoming >= 3 && incoming < 515 &&
+                             (blocks - 1)*512 + incoming - 3 < image_size)
+                        sd_rx = image[(blocks - 1)*512 + incoming - 3];
+                end
+                default: $fatal(1, "Unexpected SD command %0d", cmd);
+            endcase
+            incoming = incoming + 1;
+        end
+    endtask
+
+    initial begin
+        integer fd;
+        fd = $fopen("test.sd.bin", "rb");
+        image_size = $fread(image, fd);
+        $fclose(fd);
+        if (image_size < 513) $fatal(1, "Expected a multi-sector image");
+        for (integer i = 0; i < 16384; i = i + 1) ddr[i] = 0;
+        repeat (3) @(negedge clk);
+        reset = 0;
+        repeat (12) @(negedge clk);
+        ddr_ready = 1;
+
+        wait (uart_count == expected_uart.len());
+        for (integer i = 0; i < image_size; i = i + 1)
+            if (ddr[i/4][8*(i%4)+:8] !== image[i])
+                $fatal(1, "Wrong copied byte at %0d", i);
+        for (integer i = image_size; i < ((image_size+511)/512)*512; i = i + 1)
+            if (ddr[i/4][8*(i%4)+:8] !== 0) $fatal(1, "SD sector padding was copied");
+        if (blocks != (image_size+511)/512 || fetches == 0 ||
+            ddr[4096] !== 32'h1234cc78 || ddr[12288] !== 32'ha5a55a5a)
+            $fatal(1, "DDR data test or DDR instruction fetch missing");
+
+        @(negedge clk);
+        inject_error = 1;
+        wait (ddr_fault);
+        repeat (10) @(negedge clk);
+        if (m_axi_arvalid || m_axi_awvalid || dut.clock_enable)
+            $fatal(1, "CPU did not stop on DDR AXI error");
+        $display("PASS: BRAM boot, RAW SD transfer, DDR fetch/data, UART DDR OK and 89");
+        $finish;
+    end
+    initial begin
+        repeat (1000000) @(negedge clk);
+        $fatal(1, "Timeout PC=%h UART bytes=%0d", dut.riscv_0.pc, uart_count);
+    end
+
+    always @(posedge clk) begin
+        cycle <= cycle + 1;
+        if (!ddr_ready && (m_axi_arvalid || m_axi_awvalid || m_axi_wvalid))
+            $fatal(1, "AXI request before DDR calibration");
+        if (!reset && ddr_ready) begin
+            if (m_axi_awvalid && m_axi_awready) begin
+                have_aw <= 1;
+                awaddr <= m_axi_awaddr;
+            end
+            if (m_axi_wvalid && m_axi_wready) begin
+                have_w <= 1;
+                wdata <= m_axi_wdata;
+                wstrb <= m_axi_wstrb;
+            end
+            if (m_axi_bvalid && m_axi_bready) m_axi_bvalid <= 0;
+            if (have_aw && have_w) begin
+                have_aw <= 0;
+                have_w <= 0;
+                m_axi_bvalid <= 1;
+                if (awaddr[31:16] == 16'h2002) begin
+                    for (integer lane = 0; lane < 4; lane = lane + 1)
+                        if (wstrb[lane]) ddr[awaddr[15:2]][8*lane+:8] <= wdata[8*lane+:8];
+                end else case (awaddr)
+                    32'h20010040, 32'h20010060: ;
+                    32'h20010070: begin
+                        sd_selected = !wdata[0];
+                        sent = 0;
+                        incoming = 0;
+                    end
+                    32'h20010068: sd_transfer(wdata[7:0]);
+                    32'h20000004: begin
+                        if (wdata[7:0] !== expected_uart[uart_count])
+                            $fatal(1, "Unexpected UART byte %h at %0d", wdata[7:0], uart_count);
+                        if (uart_count == 0 && dut.riscv_0.pc >= 32'h4000)
+                            $fatal(1, "Boot message should execute in BRAM");
+                        uart_count <= uart_count + 1;
+                    end
+                    default: $fatal(1, "Unexpected AXI write %h", awaddr);
+                endcase
+            end
+
+            if (m_axi_arvalid && m_axi_arready) begin
+                have_ar <= 1;
+                araddr <= m_axi_araddr;
+            end
+            if (m_axi_rvalid && m_axi_rready) m_axi_rvalid <= 0;
+            if (have_ar && cycle % 3 == 0) begin
+                have_ar <= 0;
+                m_axi_rvalid <= 1;
+                m_axi_rresp <= 0;
+                if (araddr[31:16] == 16'h2002) begin
+                    m_axi_rdata <= ddr[araddr[15:2]];
+                    if (inject_error) m_axi_rresp <= 2'b10;
+                    if (dut.fetch_ddr) begin
+                        if (fetches == 0 && araddr != 32'h20020000)
+                            $fatal(1, "Wrong DDR entry point");
+                        fetches <= fetches + 1;
+                    end
+                end else case (araddr)
+                    32'h20000008: m_axi_rdata <= 0;
+                    32'h20010064: m_axi_rdata <= sd_pending ? 0 : 1;
+                    32'h2001006c: begin
+                        if (!sd_pending) $fatal(1, "SD RX FIFO underflow");
+                        m_axi_rdata <= {24'b0, sd_rx};
+                        sd_pending = 0;
+                    end
+                    default: $fatal(1, "Unexpected AXI read %h", araddr);
+                endcase
+            end
+        end
+    end
+endmodule

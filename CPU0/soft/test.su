@@ -1,0 +1,5 @@
+test.c:11:13:uart_putc	0	static
+test.c:19:6:print	48	static
+test.c:52:5:add	0	static
+test.c:58:5:fib	16	static
+test.c:42:5:main	16	static

@@ -19,3 +19,14 @@ jumpよりstollを先に書いてあげないと、ただしく条件付き分�
     end
 
 ```
+
+### トップ階層とメモリの接続
+
+`top.sv` はCPUの命令ポートとデータポートを共有RAMの `mem0` へ直接接続します。
+VivadoにはRAM本体の `mem.sv` を登録します。初期化用HEXは `top` の `MEM_FILE` で指定します。
+
+除算・剰余命令（DIV/DIVU/REM/REMU）は、共通の `CPU1/mdiv.sv` を使用します。
+Vivadoのプロジェクトにもこのファイルを登録してください。
+
+VivadoでのAXI4-Lite接続、UART Liteのアドレス設定、MMIO回帰テストは
+[AXI4-Lite MMIOの手順](../tests/axi_mmio/readme.md) を参照してください。

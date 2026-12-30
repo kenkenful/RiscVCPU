@@ -2,16 +2,84 @@
 `include "define.sv"
 
 module riscv #(
-    parameter IMEM_FILE = "/home/ttt/Desktop/riscv/RISCV/RISCV.srcs/sources_1/new/soft/code.hex",
-    parameter DMEM_FILE = "/home/ttt/Desktop/riscv/RISCV/RISCV.srcs/sources_1/new/soft/data.hex"
-)(
-      clk,
-      reset,
-      uart_en,
-      uart_tx_data,
-      trap,
-      trap_cause
+    parameter AXI_MMIO = 1'b0,
+    parameter [31:0] MMIO_BASE = 32'h20000000,
+    parameter [31:0] MMIO_MASK = 32'hffff0000
+) (
+    clk,
+    reset,
+    uart_en,
+    uart_tx_data,
+    trap,
+    trap_cause,
+    imem_reset,
+    imem_jump,
+    imem_stall,
+    imem_pc,
+    imem_inst,
+    dmem_store,
+    dmem_write_mask,
+    dmem_load,
+    dmem_addr,
+    dmem_write_data,
+    dmem_read_data,
+    mmio_valid,
+    mmio_write,
+    mmio_addr,
+    mmio_wdata,
+    mmio_wstrb,
+    mmio_ready,
+    mmio_error,
+    mmio_rdata
+);
+
+    // 外部メモリとの接続。クロック同期・非同期の動作は各メモリ側で維持します。
+    output wire imem_reset;
+    output wire imem_jump;
+    output wire imem_stall;
+    output wire [31:0] imem_pc;
+    input wire [31:0] imem_inst;
+    // EXのMMIO要求は応答まで保持し、RAM側には発行しません。
+    reg mmio_access;
+    wire mmio_wait = mmio_access && !mmio_ready;
+    wire div_instruction = valid_ex && (ex.i_div || ex.i_divu || ex.i_rem || ex.i_remu);
+    wire div_busy, div_done;
+    wire [31:0] div_quotient, div_remainder;
+    wire div_wait = div_instruction && !div_done;
+    wire execute_wait = mmio_wait || div_wait;
+
+    mdiv divider (
+        .clk(clk),
+        .reset(reset),
+        .start(div_wait && !div_busy && !reset && !fault && !trap),
+        .signed_op(ex.i_div || ex.i_rem),
+        .dividend(a_ex),
+        .divisor(b_ex),
+        .busy(div_busy),
+        .done(div_done),
+        .quotient(div_quotient),
+        .remainder(div_remainder)
     );
+
+    assign mmio_valid = mmio_access;
+    assign mmio_write = ex.i_sb || ex.i_sh || ex.i_sw;
+    assign mmio_addr = {alu_out_ex[31:2], 2'b00};
+    assign mmio_wdata = store_data;
+    assign mmio_wstrb = wmem;
+
+    output wire mmio_valid, mmio_write;
+    output wire [31:0] mmio_addr, mmio_wdata;
+    output wire [3:0] mmio_wstrb;
+    input wire mmio_ready, mmio_error;
+    input wire [31:0] mmio_rdata;
+
+    output wire dmem_store;
+    output wire [3:0] dmem_write_mask;
+    output wire dmem_load;
+    output wire [31:0] dmem_addr;
+    output wire [31:0] dmem_write_data;
+    input wire [31:0] dmem_read_data;
+
 
     input wire clk;             // clock 
     input wire reset;           // reset
@@ -43,19 +111,17 @@ module riscv #(
                 pc <= pc_ex;
                 trap <= 1;
                 trap_cause <= fault_cause;
-            end else pc <= next_pc;
+            end else if (!execute_wait) pc <= next_pc;
         end
     end
    
     // fetch 
-    imem #(.MEM_FILE(IMEM_FILE)) imem0(
-        .clk(clk),
-        .reset(reset || trap || fault),
-        .is_jump(is_jump),
-        .is_stoll(1'b0),
-        .pc(pc),
-        .inst(inst)   // FETCH/DECODE pipline      
-    );
+    // メモリ本体はtop.svで生成し、ここでは要求・応答だけを接続します。
+    assign imem_reset = reset || trap || fault;
+    assign imem_jump = is_jump;
+    assign imem_stall = execute_wait;
+    assign imem_pc = pc;
+    assign inst = imem_inst;
 
     // FETCH/DECODE metadata follows the synchronous instruction memory.
     always_ff @(posedge clk) begin
@@ -63,7 +129,7 @@ module riscv #(
             valid_de <= 0;
             pc_de <= 0;
             pc_plus_de <= 0;
-        end else begin
+        end else if (!execute_wait) begin
             valid_de <= 1;
             pc_de <= pc;
             pc_plus_de <= pc_plus;
@@ -209,7 +275,7 @@ module riscv #(
             pc_ex <= 0;
             pc_plus_ex <= 0;
             ex <= '0;
-        end else begin
+        end else if (!execute_wait) begin
             valid_ex <= valid_de;
             a_ex <= a_de;
             b_ex <= b_de;
@@ -408,7 +474,7 @@ module riscv #(
                 default: store_data = 0;
               endcase
               
-              if(alu_out_ex == UART_TX_ADDR) begin
+              if (!AXI_MMIO && (alu_out_ex == UART_TX_ADDR)) begin
                    is_store_ex = 0; // UART is not RAM.
                    uart_en = 1;
                    uart_tx_data = store_data[7:0];
@@ -533,30 +599,9 @@ module riscv #(
                 is_write_back_ex = 1;
             end
             
-            ex.i_div: begin
-                if (b_ex == 0) alu_out_ex = 32'hffffffff;
-                else if (a_ex == 32'h80000000 && b_ex == 32'hffffffff)
-                    alu_out_ex = 32'h80000000;
-                else alu_out_ex = $signed(a_ex) / $signed(b_ex);
-                is_write_back_ex = 1;
-            end
-            
-            ex.i_divu: begin
-                alu_out_ex = (b_ex == 0) ? 32'hffffffff : a_ex / b_ex;
-                is_write_back_ex = 1;
-            end
-            
-            ex.i_rem: begin
-                if (b_ex == 0) alu_out_ex = a_ex;
-                else if (a_ex == 32'h80000000 && b_ex == 32'hffffffff)
-                    alu_out_ex = 0;
-                else alu_out_ex = $signed(a_ex) % $signed(b_ex);
-                is_write_back_ex = 1;
-            end
-            
-            ex.i_remu: begin
-                alu_out_ex = (b_ex == 0) ? a_ex : a_ex % b_ex;
-                is_write_back_ex = 1;
+            ex.i_div, ex.i_divu, ex.i_rem, ex.i_remu: begin
+                alu_out_ex = (ex.i_rem || ex.i_remu) ? div_remainder : div_quotient;
+                is_write_back_ex = div_done;
             end
             ex.i_fence, ex.i_fencei: begin end
             ex.i_ecall: begin fault = 1; fault_cause = 11; end
@@ -571,7 +616,7 @@ module riscv #(
              ((ex.i_lw || ex.i_sw) && (alu_out_ex[1:0] != 0)))) begin
             fault = 1;
             fault_cause = is_store_ex ? 6 : 4;
-        end else if ((is_load_ex || is_store_ex) && (alu_out_ex[31:17] != 0)) begin
+        end else if ((is_load_ex || is_store_ex) && !(AXI_MMIO && ((alu_out_ex & MMIO_MASK) == MMIO_BASE)) && (alu_out_ex[31:17] != 0)) begin
             fault = 1;
             fault_cause = is_store_ex ? 7 : 5;
         end
@@ -582,6 +627,13 @@ module riscv #(
         if ((pc_ex[31:14] != 0) || (pc_ex[1:0] != 0)) begin
             fault = 1;
             fault_cause = (pc_ex[1:0] != 0) ? 0 : 1;
+        end
+
+        mmio_access = !reset && !trap && valid_ex && !fault &&
+                      (is_load_ex || is_store_ex) && (AXI_MMIO && ((alu_out_ex & MMIO_MASK) == MMIO_BASE));
+        if (mmio_access && mmio_ready && mmio_error) begin
+            fault = 1;
+            fault_cause = is_store_ex ? 7 : 5;
         end
 
         // No architectural side effects during reset, after a halt, or on a fault.
@@ -605,15 +657,13 @@ module riscv #(
     wire [31:0] mem_out;
     reg [31:0] load_data;
 
-    dmem #(.MEM_FILE(DMEM_FILE)) dmem0(
-        .clk(clk),
-        .is_store(is_store_ex),
-        .wmem(wmem),
-        .is_load(is_load_ex),
-        .mem_addr(mem_addr),
-        .store_data(store_data),
-        .load_data(mem_out)
-    );
+    // メモリ本体はtop.svで生成し、ここでは要求・応答だけを接続します。
+    assign dmem_store = is_store_ex && !mmio_access;
+    assign dmem_write_mask = wmem;
+    assign dmem_load = is_load_ex && !mmio_access;
+    assign dmem_addr = mem_addr;
+    assign dmem_write_data = store_data;
+    assign mem_out = mmio_access ? mmio_rdata : dmem_read_data;
 
     always_comb begin
       case (rmem) 
@@ -643,7 +693,7 @@ module riscv #(
     wire [31:0] write_back_data = is_load_ex ? load_data : alu_out_ex;
 
     always_ff @ (posedge clk) begin
-        if (!reset && !trap && !fault && is_write_back_ex && (rd_ex != 0)) begin                 // rd_de = 0 is zero register, so cannot write back.
+        if (!reset && !trap && !fault && !execute_wait && is_write_back_ex && (rd_ex != 0)) begin                 // rd_de = 0 is zero register, so cannot write back.
             regfile[rd_ex] <= write_back_data;                 
         end
     end

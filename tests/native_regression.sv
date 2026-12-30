@@ -5,8 +5,8 @@
 `define DATA_LIMIT 32'h4000
 `define DATA_BASE 32'h100
 `else
-`define IMEM dut.imem0.mem
-`define DMEM dut.dmem0.mem
+`define IMEM dut.imem_0.mem
+`define DMEM dut.dmem_0.mem
 `define DATA_LIMIT 32'h20000
 `define DATA_BASE 32'h4000
 `endif
@@ -20,15 +20,15 @@ module tb_regression;
     integer checks = 0, uart_count = 0;
     reg [7:0] last_uart;
 `ifdef UNIFIED_MEMORY
-    riscv #(.MEM_FILE("")) dut (.clk(clk),.reset(reset),.uart_en(uart_en),.uart_tx_data(uart_tx_data));
+    top #(.AXI_MMIO(1'b0), .MEM_FILE("")) dut (.clk(clk),.reset(reset),.uart_en(uart_en),.uart_tx_data(uart_tx_data));
     wire execution_valid = 1;
 `else
-    riscv #(.IMEM_FILE(""),.DMEM_FILE("")) dut (.clk(clk),.reset(reset),.uart_en(uart_en),.uart_tx_data(uart_tx_data));
-    wire execution_valid = dut.valid_de;
+    top #(.AXI_MMIO(1'b0), .IMEM_FILE(""),.DMEM_FILE("")) dut (.clk(clk),.reset(reset),.uart_en(uart_en),.uart_tx_data(uart_tx_data));
+    wire execution_valid = dut.riscv_0.valid_de;
 `endif
     always @(posedge clk) begin
         if (reset) begin trap = 0; trap_cause = 0; end
-        else if (dut.is_exception) begin trap = 1; trap_cause = dut.exception_code; end
+        else if (dut.riscv_0.is_exception) begin trap = 1; trap_cause = dut.riscv_0.exception_code; end
     end
     always @(posedge clk) if (!reset && uart_en) begin
         uart_count = uart_count + 1;
@@ -53,20 +53,20 @@ module tb_regression;
     endtask
     task automatic check(input bit ok, input string label_text);
         checks = checks + 1;
-        if (!ok) $fatal(1,"CPU%0d FAIL %s pc=%h cause=%h",`CPU_LEVEL,label_text,dut.pc,trap_cause);
+        if (!ok) $fatal(1,"CPU%0d FAIL %s pc=%h cause=%h",`CPU_LEVEL,label_text,dut.riscv_0.pc,trap_cause);
     endtask
     task automatic setup(input [31:0] instruction, input [31:0] a, b);
         reset = 1;
         tick(); tick();
         for (integer j=0;j<64;j=j+1) `IMEM[j] = 32'h00000013;
-        for (integer j=1;j<32;j=j+1) dut.regfile[j] = 0;
+        for (integer j=1;j<32;j=j+1) dut.riscv_0.regfile[j] = 0;
         `IMEM[0] = instruction;
         `IMEM[1] = 32'h00100073; // EBREAK is the test program terminator.
-        dut.regfile[1] = a;
-        dut.regfile[2] = b;
-        dut.regfile[3] = 32'hdeadbeef;
+        dut.riscv_0.regfile[1] = a;
+        dut.riscv_0.regfile[2] = b;
+        dut.riscv_0.regfile[3] = 32'hdeadbeef;
         `IMEM[32] = 32'h0000006f; // Trap handler: JAL x0,0, preserving state for assertions.
-        dut.csr_reg.mtvec = 32'h80;
+        dut.riscv_0.csr_reg.mtvec = 32'h80;
         uart_count = 0;
         reset = 0;
         #2;
@@ -75,28 +75,28 @@ module tb_regression;
         integer cycles;
         cycles = 0;
         while (!trap && cycles < 80) begin tick(); cycles = cycles+1; end
-        if (!(trap === 1 && trap_cause === cause && dut.csr_reg.mepc === address))
+        if (!(trap === 1 && trap_cause === cause && dut.riscv_0.csr_reg.mepc === address))
             $display("expected cause=%h pc=%h inst0=%h",cause,address,`IMEM[0]);
-        check(trap === 1 && trap_cause === cause && dut.csr_reg.mepc === address,"halt cause/address");
+        check(trap === 1 && trap_cause === cause && dut.riscv_0.csr_reg.mepc === address,"halt cause/address");
     endtask
     task automatic alu(input [31:0] instruction, input [31:0] a,b,expected);
         setup(instruction,a,b);
         run_to_trap(3,4);
-        if (dut.regfile[3] !== expected)
+        if (dut.riscv_0.regfile[3] !== expected)
             $fatal(1,"CPU%0d ALU inst=%h a=%h b=%h got=%h expected=%h",
-                   `CPU_LEVEL,instruction,a,b,dut.regfile[3],expected);
-        check(dut.regfile[3] === expected,"ALU result before younger trap");
+                   `CPU_LEVEL,instruction,a,b,dut.riscv_0.regfile[3],expected);
+        check(dut.riscv_0.regfile[3] === expected,"ALU result before younger trap");
     endtask
     task automatic fault_test(input [31:0] instruction, input [31:0] a,b, input [3:0] cause);
         setup(instruction,a,b);
         `DMEM[`DATA_BASE/4] = 32'h11223344;
         `IMEM[1] = s_inst(0,2); // A younger store must be squashed.
         run_to_trap(cause,0);
-        check(dut.regfile[3] === 32'hdeadbeef && `DMEM[`DATA_BASE/4] === 32'h11223344,
+        check(dut.riscv_0.regfile[3] === 32'hdeadbeef && `DMEM[`DATA_BASE/4] === 32'h11223344,
               "fault suppresses side effects");
         `IMEM[0] = 32'h00100193;
         tick(); tick(); tick();
-        check(trap && dut.csr_reg.mepc === 0 && dut.regfile[3] === 32'hdeadbeef && uart_count == 0,
+        check(trap && dut.riscv_0.csr_reg.mepc === 0 && dut.riscv_0.regfile[3] === 32'hdeadbeef && uart_count == 0,
               "sticky halt");
     endtask
     initial begin
@@ -177,7 +177,7 @@ module tb_regression;
         `IMEM[2] = 32'hffffffff;
         `IMEM[3] = 32'h00100073;
         run_to_trap(3,12);
-        check(dut.regfile[3] === 4 && `DMEM[`DATA_BASE/4] === 32'h11223344,"JAL link and flush");
+        check(dut.riscv_0.regfile[3] === 4 && `DMEM[`DATA_BASE/4] === 32'h11223344,"JAL link and flush");
         setup(32'h00208663,`DATA_BASE,`DATA_BASE); // beq x1,x2,+12
         `IMEM[1] = s_inst(0,2);
         `IMEM[2] = 32'h00000000;
@@ -187,7 +187,7 @@ module tb_regression;
         setup(i_inst(0,0,7'h67),13,0);
         `IMEM[3] = 32'h00100073;
         run_to_trap(3,12);
-        check(dut.regfile[3] === 4,"JALR clears bit zero and links");
+        check(dut.riscv_0.regfile[3] === 4,"JALR clears bit zero and links");
 
         // Consecutive loads and load-use/store-data forwarding.
         setup(i_inst(0,2,7'h03),`DATA_BASE,0); // lw x3,0(x1)
@@ -200,8 +200,8 @@ module tb_regression;
         `IMEM[5] = 32'h00128393; // addi x7,x5,1
         `IMEM[6] = 32'h00100073;
         run_to_trap(3,24);
-        check(dut.regfile[3] === 41 && dut.regfile[6] === 99 && dut.regfile[4] === 42 &&
-              dut.regfile[5] === 42 && dut.regfile[7] === 43 && `DMEM[`DATA_BASE/4+2] === 42,
+        check(dut.riscv_0.regfile[3] === 41 && dut.riscv_0.regfile[6] === 99 && dut.riscv_0.regfile[4] === 42 &&
+              dut.riscv_0.regfile[5] === 42 && dut.riscv_0.regfile[7] === 43 && `DMEM[`DATA_BASE/4+2] === 42,
               "consecutive loads and forwarding");
         setup(32'h00100013,`DATA_BASE,0); // addi x0,x0,1
         `IMEM[1] = 32'h00000193; // addi x3,x0,0
@@ -210,7 +210,7 @@ module tb_regression;
         `IMEM[4] = 32'h00100073;
         `DMEM[`DATA_BASE/4] = 32'hffffffff;
         run_to_trap(3,16);
-        check(dut.regfile[3] === 0 && dut.regfile[4] === 0,"x0 forwarding");
+        check(dut.riscv_0.regfile[3] === 0 && dut.riscv_0.regfile[4] === 0,"x0 forwarding");
 
         // Reset while a live instruction is in execute, before the RAM edge.
         for (integer kind=0;kind<3;kind=kind+1) begin
@@ -222,7 +222,7 @@ module tb_regression;
             #1;
             check(uart_en === 0,"reset gates UART immediately");
             tick(); tick();
-            check(!trap && dut.csr_reg.mepc === 0 && dut.regfile[3] === 32'hdeadbeef &&
+            check(!trap && dut.riscv_0.csr_reg.mepc === 0 && dut.riscv_0.regfile[3] === 32'hdeadbeef &&
                   `DMEM[`DATA_BASE/4] === 32'h11223344 && uart_count==0,"reset cancels execute");
             `IMEM[0] = 32'h00100073;
             reset = 0;
@@ -233,10 +233,10 @@ module tb_regression;
             setup(i_inst(1,0,7'h13),0,0);
             while (execution_valid !== 1) tick();
             tick();
-            check(dut.regfile[3] === 32'hdeadbeef,"CPU7 writeback is a separate stage");
+            check(dut.riscv_0.regfile[3] === 32'hdeadbeef,"CPU7 writeback is a separate stage");
             reset = 1;
             tick(); tick();
-            check(dut.regfile[3] === 32'hdeadbeef && !trap,"reset cancels pending WB");
+            check(dut.riscv_0.regfile[3] === 32'hdeadbeef && !trap,"reset cancels pending WB");
         end
         // Capacity boundaries are different from CPU0.
         setup(s_inst(0,0),(`DATA_LIMIT-1),32'h80);
@@ -248,7 +248,7 @@ module tb_regression;
         setup(i_inst(0,0,7'h67),32'h3ffc,0);
         `IMEM[4095] = 32'h00700193;
         run_to_trap(1,32'h4000);
-        check(dut.regfile[3] === 7,"last instruction retires before fetch fault");
+        check(dut.riscv_0.regfile[3] === 7,"last instruction retires before fetch fault");
         setup(32'h0000000f,0,0);
         `IMEM[1] = 32'h0000100f;
         `IMEM[2] = 32'h00100073;
@@ -271,24 +271,24 @@ module tb_regression;
             setup(amo(funct5,3),`DATA_BASE,1);
             `DMEM[`DATA_BASE/4] = 32'h80000000;
             run_to_trap(3,4);
-            check(dut.regfile[3] === 32'h80000000 && `DMEM[`DATA_BASE/4] === expected,"AMO result");
+            check(dut.riscv_0.regfile[3] === 32'h80000000 && `DMEM[`DATA_BASE/4] === expected,"AMO result");
         end
         setup(amo(2,3),`DATA_BASE,5); // LR must not store.
         `DMEM[`DATA_BASE/4] = 32'h12345678;
         run_to_trap(3,4);
-        check(dut.regfile[3] === 32'h12345678 && `DMEM[`DATA_BASE/4] === 32'h12345678,"LR read only");
+        check(dut.riscv_0.regfile[3] === 32'h12345678 && `DMEM[`DATA_BASE/4] === 32'h12345678,"LR read only");
         setup(amo(3,3),`DATA_BASE,5); // No reservation after reset.
         `DMEM[`DATA_BASE/4] = 32'h12345678;
         run_to_trap(3,4);
-        check(dut.regfile[3] === 1 && `DMEM[`DATA_BASE/4] === 32'h12345678,"failed SC has no store");
+        check(dut.riscv_0.regfile[3] === 1 && `DMEM[`DATA_BASE/4] === 32'h12345678,"failed SC has no store");
         setup(amo(2,3),`DATA_BASE,5);
         `DMEM[`DATA_BASE/4] = 32'h12345678;
         `IMEM[1] = amo(3,4);
         `IMEM[2] = amo(3,5);
         `IMEM[3] = 32'h00100073;
         run_to_trap(3,12);
-        check(dut.regfile[3] === 32'h12345678 && dut.regfile[4] === 0 &&
-              dut.regfile[5] === 1 && `DMEM[`DATA_BASE/4] === 5,"LR SC reservation consumed");
+        check(dut.riscv_0.regfile[3] === 32'h12345678 && dut.riscv_0.regfile[4] === 0 &&
+              dut.riscv_0.regfile[5] === 1 && `DMEM[`DATA_BASE/4] === 5,"LR SC reservation consumed");
         fault_test(amo(0,3),`DATA_BASE+2,1,6);
         fault_test(amo(2,3),`DATA_BASE+2,1,4);
         fault_test(amo(0,3),`DATA_LIMIT,1,7);
@@ -303,12 +303,12 @@ module tb_regression;
         `IMEM[5] = 32'h3040f473; // csrrci x8,mie,1
         `IMEM[6] = 32'h00100073;
         run_to_trap(3,24);
-        check(dut.regfile[3] === 0 && dut.regfile[4] === 32'h80 && dut.regfile[5] === 32'h80 &&
-              dut.regfile[6] === 0 && dut.regfile[7] === 0 && dut.regfile[8] === 0 &&
-              dut.csr_reg.mie === 0,"CSR read modify write");
+        check(dut.riscv_0.regfile[3] === 0 && dut.riscv_0.regfile[4] === 32'h80 && dut.riscv_0.regfile[5] === 32'h80 &&
+              dut.riscv_0.regfile[6] === 0 && dut.riscv_0.regfile[7] === 0 && dut.riscv_0.regfile[8] === 0 &&
+              dut.riscv_0.csr_reg.mie === 0,"CSR read modify write");
         setup(32'h30200073,`DATA_BASE,5); // MRET
-        dut.csr_reg.mepc = 12;
-        dut.csr_reg.mstatus.mpie = 1;
+        dut.riscv_0.csr_reg.mepc = 12;
+        dut.riscv_0.csr_reg.mstatus.mpie = 1;
         `DMEM[`DATA_BASE/4] = 32'h12345678;
         `IMEM[1] = s_inst(0,2); // Must not execute on MRET.
         `IMEM[3] = 32'h00100073;
@@ -317,25 +317,25 @@ module tb_regression;
 
         setup(s_inst(0,2),32'h20000040,123);
         run_to_trap(3,4);
-        check(dut.mtimecmp === 123,"timer MMIO store");
+        check(dut.riscv_0.mtimecmp === 123,"timer MMIO store");
         setup(i_inst(0,2,7'h03),32'h20000040,0);
-        dut.mtimecmp = 123;
+        dut.riscv_0.mtimecmp = 123;
         run_to_trap(3,4);
-        check(dut.regfile[3] === 123,"timer MMIO load");
+        check(dut.riscv_0.regfile[3] === 123,"timer MMIO load");
         for (integer vect=0;vect<2;vect=vect+1) begin
             integer cycles;
             setup(32'h00700193,`DATA_BASE,5); // addi x3,x0,7
             `DMEM[`DATA_BASE/4] = 32'h12345678;
             `IMEM[1] = s_inst(0,2);
             `IMEM[39] = 32'h0000006f; // vectored timer handler 0x80+28
-            dut.csr_reg.mtvec = vect ? 32'h81:32'h80;
-            dut.csr_reg.mstatus.mie = 1;
-            dut.csr_reg.mie.mtie = 1;
+            dut.riscv_0.csr_reg.mtvec = vect ? 32'h81:32'h80;
+            dut.riscv_0.csr_reg.mstatus.mie = 1;
+            dut.riscv_0.csr_reg.mie.mtie = 1;
             cycles=0;
-            while (!dut.csr_reg.mcause.interrupt && cycles<20) begin tick(); cycles=cycles+1; end
-            check(dut.csr_reg.mcause.interrupt && dut.csr_reg.mcause.exception_code === 7 &&
-                  dut.csr_reg.mepc === 4 && dut.regfile[3] === 7 &&
-                  dut.pc === (vect ? 32'h9c:32'h80),"timer interrupt cause and return PC");
+            while (!dut.riscv_0.csr_reg.mcause.interrupt && cycles<20) begin tick(); cycles=cycles+1; end
+            check(dut.riscv_0.csr_reg.mcause.interrupt && dut.riscv_0.csr_reg.mcause.exception_code === 7 &&
+                  dut.riscv_0.csr_reg.mepc === 4 && dut.riscv_0.regfile[3] === 7 &&
+                  dut.riscv_0.pc === (vect ? 32'h9c:32'h80),"timer interrupt cause and return PC");
             tick(); tick();
             check(`DMEM[`DATA_BASE/4] === 32'h12345678,"interrupt squashes younger store");
         end
@@ -343,87 +343,87 @@ module tb_regression;
         setup(32'h00000013,0,0);
         begin
             reg [63:0] before_time;
-            before_time = dut.mtime;
+            before_time = dut.riscv_0.mtime;
             tick(); tick();
-            check(dut.mtime === before_time+2,"mtime runs with interrupts disabled");
+            check(dut.riscv_0.mtime === before_time+2,"mtime runs with interrupts disabled");
         end
         setup(32'h344021f3,0,0); // csrrs x3,mip,x0
-        dut.mtime = 10; dut.mtimecmp = 5;
+        dut.riscv_0.mtime = 10; dut.riscv_0.mtimecmp = 5;
         run_to_trap(3,4);
-        check(dut.regfile[3] === 32'h80,"MTIP pending while disabled");
+        check(dut.riscv_0.regfile[3] === 32'h80,"MTIP pending while disabled");
         setup(32'h344021f3,0,0);
-        dut.mtime = 10; dut.mtimecmp = 100;
+        dut.riscv_0.mtime = 10; dut.riscv_0.mtimecmp = 100;
         run_to_trap(3,4);
-        check(dut.regfile[3] === 0,"MTIP clears when compare is in future");
+        check(dut.riscv_0.regfile[3] === 0,"MTIP clears when compare is in future");
         setup(32'h3440d1f3,0,0); // csrrwi x3,mip,1 cannot change hardware pending
-        dut.mtime = 10; dut.mtimecmp = 5;
+        dut.riscv_0.mtime = 10; dut.riscv_0.mtimecmp = 5;
         run_to_trap(3,4);
-        check(dut.regfile[3] === 32'h80,"MIP write preserves hardware pending");
+        check(dut.riscv_0.regfile[3] === 32'h80,"MIP write preserves hardware pending");
         setup(s_inst(0,2),32'h20000044,32'h12345678);
         run_to_trap(3,4);
-        check(dut.mtimecmp === 64'h1234567800000000,"mtimecmp high word write");
+        check(dut.riscv_0.mtimecmp === 64'h1234567800000000,"mtimecmp high word write");
         setup(i_inst(0,2,7'h03),32'h20000044,0);
-        dut.mtimecmp = 64'h123456789abcdef0;
+        dut.riscv_0.mtimecmp = 64'h123456789abcdef0;
         run_to_trap(3,4);
-        check(dut.regfile[3] === 32'h12345678,"mtimecmp high word read");
+        check(dut.riscv_0.regfile[3] === 32'h12345678,"mtimecmp high word read");
         setup(i_inst(0,2,7'h03),32'h20000024,0);
-        dut.mtime = 64'h8765432100000000;
+        dut.riscv_0.mtime = 64'h8765432100000000;
         run_to_trap(3,4);
-        check(dut.regfile[3] === 32'h87654321,"mtime high word read");
+        check(dut.riscv_0.regfile[3] === 32'h87654321,"mtime high word read");
         setup(32'h300091f3,32'hffffffff,0); // csrrw x3,mstatus,x1
         run_to_trap(3,4);
-        check($bits(dut.csr_reg.mstatus) == 32 &&
-              (dut.csr_reg.mstatus & ~32'h1888) === 0,"mstatus width and reserved bits");
+        check($bits(dut.riscv_0.csr_reg.mstatus) == 32 &&
+              (dut.riscv_0.csr_reg.mstatus & ~32'h1888) === 0,"mstatus width and reserved bits");
         setup(32'h305091f3,32'h123,0); // reserved mtvec mode 3 becomes direct
         `IMEM[1] = 32'h0000006f;
         if (`CPU_LEVEL == 11) tick();
         tick();
-        check(dut.csr_reg.mtvec === 32'h120,"mtvec mode WARL");
+        check(dut.riscv_0.csr_reg.mtvec === 32'h120,"mtvec mode WARL");
         setup(32'h341091f3,7,0);
         `IMEM[1] = 32'h0000006f;
         if (`CPU_LEVEL == 11) tick();
         tick();
-        check(dut.csr_reg.mepc === 4,"mepc alignment");
+        check(dut.riscv_0.csr_reg.mepc === 4,"mepc alignment");
         setup(32'h3ba091f3,32'hffffffff,0); // pmpaddr10 correct encoding, zero entries
         run_to_trap(3,4);
-        check(dut.regfile[3] === 0 && dut.csr_reg.pmpaddr10 === 0,"PMP zero entries");
+        check(dut.riscv_0.regfile[3] === 0 && dut.riscv_0.csr_reg.pmpaddr10 === 0,"PMP zero entries");
         fault_test(32'h1020a1af,`DATA_BASE,0,2); // LR.W with nonzero rs2
         setup(32'h30200073,0,0);
-        dut.curr_cpu_mode = 0;
+        dut.riscv_0.curr_cpu_mode = 0;
         run_to_trap(2,0);
         // In U-mode, machine timer interrupts ignore MSTATUS.MIE.
         setup(32'h00700193,0,0);
-        dut.curr_cpu_mode = 0;
-        dut.csr_reg.mie.mtie = 1;
-        dut.csr_reg.mstatus.mie = 0;
-        dut.mtimecmp = 0;
+        dut.riscv_0.curr_cpu_mode = 0;
+        dut.riscv_0.csr_reg.mie.mtie = 1;
+        dut.riscv_0.csr_reg.mstatus.mie = 0;
+        dut.riscv_0.mtimecmp = 0;
         if (`CPU_LEVEL == 11) tick();
         tick();
-        check(dut.csr_reg.mcause.interrupt && dut.pc === 32'h80,"U-mode timer interrupt");
+        check(dut.riscv_0.csr_reg.mcause.interrupt && dut.riscv_0.pc === 32'h80,"U-mode timer interrupt");
         // Pure CSR reads have no write event, immediate and register forms.
         setup(32'h304021f3,0,0);
         if (`CPU_LEVEL == 11) tick();
-        check(dut.csr_write_enable === 0,"CSRRS x0 suppresses write");
+        check(dut.riscv_0.csr_write_enable === 0,"CSRRS x0 suppresses write");
         setup(32'h304071f3,0,0);
         if (`CPU_LEVEL == 11) tick();
-        check(dut.csr_write_enable === 0,"CSRRCI zero suppresses write");
+        check(dut.riscv_0.csr_write_enable === 0,"CSRRCI zero suppresses write");
 
         // Interrupt after a taken jump must resume at the target, not prefetched PC.
         setup(32'h00c001ef,`DATA_BASE,5); // jal x3,+12
-        dut.csr_reg.mie.mtie = 1;
-        dut.csr_reg.mstatus.mie = 1;
-        dut.mtimecmp = 0;
+        dut.riscv_0.csr_reg.mie.mtie = 1;
+        dut.riscv_0.csr_reg.mstatus.mie = 1;
+        dut.riscv_0.mtimecmp = 0;
         if (`CPU_LEVEL == 11) tick();
         tick();
-        check(dut.csr_reg.mcause.interrupt && dut.csr_reg.mepc === 12 &&
-              dut.regfile[3] === 4,"interrupt after JAL saves jump target");
+        check(dut.riscv_0.csr_reg.mcause.interrupt && dut.riscv_0.csr_reg.mepc === 12 &&
+              dut.riscv_0.regfile[3] === 4,"interrupt after JAL saves jump target");
         // AMO followed immediately by a load sees the committed updated value.
         setup(amo(0,3),`DATA_BASE,5);
         `DMEM[`DATA_BASE/4] = 10;
         `IMEM[1] = i_inst(0,2,7'h03);
         `IMEM[2] = 32'h00100073;
         run_to_trap(3,8);
-        check(dut.regfile[3] === 15 && `DMEM[`DATA_BASE/4] === 15,"AMO then load");
+        check(dut.riscv_0.regfile[3] === 15 && `DMEM[`DATA_BASE/4] === 15,"AMO then load");
         // Intervening store invalidates a reservation, even when SC uses same address.
         setup(amo(2,3),`DATA_BASE,5);
         `DMEM[`DATA_BASE/4] = 10;
@@ -431,7 +431,7 @@ module tb_regression;
         `IMEM[2] = amo(3,4);
         `IMEM[3] = 32'h00100073;
         run_to_trap(3,12);
-        check(dut.regfile[4] === 1 && `DMEM[`DATA_BASE/4] === 5,"store invalidates LR reservation");
+        check(dut.riscv_0.regfile[4] === 1 && `DMEM[`DATA_BASE/4] === 5,"store invalidates LR reservation");
         $display("CPU%0d PASS: %0d checks",`CPU_LEVEL,checks);
         $finish;
     end

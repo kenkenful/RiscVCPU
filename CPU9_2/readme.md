@@ -24,3 +24,14 @@ UART送信は `define.sv` の `UART_TX_ADDR`（`0x20000010`）への `SB` に対
 ロード依存判定は命令が実際に使用するソースレジスタだけを対象にします。
 `FENCE.I` は後続命令の分岐待ちより優先して先読みを破棄し、次の命令を再フェッチします。
 これらは `CPU9_2/tests/run.sh` の回帰テストで検証できます。
+
+### トップ階層とメモリの接続
+
+`top.sv` はCPUの命令ポートとデータポートを共有RAMの `mem0` へ直接接続します。
+VivadoにはRAM本体の `mem.sv` を登録します。初期化用HEXは `top` の `MEM_FILE` で指定します。
+
+除算・剰余命令（DIV/DIVU/REM/REMU）は、共通の `CPU1/mdiv.sv` を使用します。
+Vivadoのプロジェクトにもこのファイルを登録してください。
+
+VivadoでのAXI4-Lite接続、UART Liteのアドレス設定、MMIO回帰テストは
+[AXI4-Lite MMIOの手順](../tests/axi_mmio/readme.md) を参照してください。

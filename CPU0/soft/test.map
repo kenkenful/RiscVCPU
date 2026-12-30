@@ -1,0 +1,118 @@
+Archive member included to satisfy reference by file (symbol)
+
+/opt/riscv/lib/gcc/riscv32-unknown-elf/14.2.0/libgcc.a(div.o)
+                              test.o (__udivsi3)
+
+Discarded input sections
+
+ .text          0x00000000        0x0 start.o
+ .data          0x00000000        0x0 start.o
+ .bss           0x00000000        0x0 start.o
+ .text          0x00000000        0x0 test.o
+ .data          0x00000000        0x0 test.o
+ .bss           0x00000000        0x0 test.o
+ .text.add      0x00000000        0x8 test.o
+ .data          0x00000000        0x0 /opt/riscv/lib/gcc/riscv32-unknown-elf/14.2.0/libgcc.a(div.o)
+ .bss           0x00000000        0x0 /opt/riscv/lib/gcc/riscv32-unknown-elf/14.2.0/libgcc.a(div.o)
+
+Memory Configuration
+
+Name             Origin             Length             Attributes
+RAM              0x00000000         0x00000400         xrw
+*default*        0x00000000         0xffffffff
+
+Linker script and memory map
+
+LOAD start.o
+LOAD test.o
+LOAD /opt/riscv/lib/gcc/riscv32-unknown-elf/14.2.0/libgcc.a
+                0x00000100                        __stack_size = 0x100
+                0x00000400                        __stack_top = (ORIGIN (RAM) + LENGTH (RAM))
+                0x00000300                        __stack_bottom = (__stack_top - __stack_size)
+
+.text           0x00000000      0x2e8
+ *(.text.start)
+ .text.start    0x00000000       0xb8 start.o
+                0x00000000                _start
+                0x00000004                _end
+ *(.text .text.*)
+ .text.uart_putc
+                0x000000b8       0x20 test.o
+ .text.print    0x000000d8       0xc0 test.o
+                0x000000d8                print
+ .text.fib      0x00000198       0x58 test.o
+                0x00000198                fib
+ .text.startup.main
+                0x000001f0       0x44 test.o
+                0x000001f0                main
+ .text          0x00000234       0xb4 /opt/riscv/lib/gcc/riscv32-unknown-elf/14.2.0/libgcc.a(div.o)
+                0x00000234                __divsi3
+                0x0000023c                __hidden___udivsi3
+                0x0000023c                __udivsi3
+                0x00000284                __umodsi3
+                0x000002b8                __modsi3
+
+.rela.dyn       0x000002e8        0x0
+ .rela.text.start
+                0x000002e8        0x0 start.o
+
+.rodata
+ *(.rodata .rodata.*)
+
+.data
+ *(.data .data.* .sdata .sdata.*)
+
+.bss            0x000002e8        0x0
+                0x000002e8                        . = ALIGN (0x4)
+                0x000002e8                        __bss_start = .
+ *(.bss .bss.* .sbss .sbss.*)
+ *(COMMON)
+                0x000002e8                        . = ALIGN (0x4)
+                0x000002e8                        __bss_end = .
+                0x000002e8                        __program_end = .
+                0x00000001                        ASSERT ((__program_end <= __stack_bottom), CPU0: program exceeds 768 bytes and overlaps the 256-byte stack)
+
+.stack          0x00000300      0x100
+                0x00000400                        . = (. + __stack_size)
+ *fill*         0x00000300      0x100 
+OUTPUT(test.elf elf32-littleriscv)
+
+.riscv.attributes
+                0x00000000       0x61
+ .riscv.attributes
+                0x00000000       0x1a start.o
+ .riscv.attributes
+                0x0000001a       0x1c test.o
+ .riscv.attributes
+                0x00000036       0x5f /opt/riscv/lib/gcc/riscv32-unknown-elf/14.2.0/libgcc.a(div.o)
+
+.comment        0x00000000       0x19
+ .comment       0x00000000       0x19 test.o
+                                 0x1a (size before relaxing)
+
+.note.GNU-stack
+                0x00000000        0x0
+ .note.GNU-stack
+                0x00000000        0x0 test.o
+
+.debug_line     0x00000000      0x153
+ .debug_line    0x00000000      0x153 /opt/riscv/lib/gcc/riscv32-unknown-elf/14.2.0/libgcc.a(div.o)
+
+.debug_line_str
+                0x00000000       0x82
+ .debug_line_str
+                0x00000000       0x82 /opt/riscv/lib/gcc/riscv32-unknown-elf/14.2.0/libgcc.a(div.o)
+
+.debug_info     0x00000000       0x5f
+ .debug_info    0x00000000       0x5f /opt/riscv/lib/gcc/riscv32-unknown-elf/14.2.0/libgcc.a(div.o)
+
+.debug_abbrev   0x00000000       0x28
+ .debug_abbrev  0x00000000       0x28 /opt/riscv/lib/gcc/riscv32-unknown-elf/14.2.0/libgcc.a(div.o)
+
+.debug_aranges  0x00000000       0x20
+ .debug_aranges
+                0x00000000       0x20 /opt/riscv/lib/gcc/riscv32-unknown-elf/14.2.0/libgcc.a(div.o)
+
+.debug_str      0x00000000       0xbf
+ .debug_str     0x00000000       0xbf /opt/riscv/lib/gcc/riscv32-unknown-elf/14.2.0/libgcc.a(div.o)
+                                 0xc9 (size before relaxing)

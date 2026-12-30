@@ -58,3 +58,13 @@ PMP保護回路は未実装のため、PMPエントリ数0としてpmpcfg/pmpadd
 pmpaddr10〜15の定義を0x3ba〜0x3bfへ修正しました。
 `CPU11/tests/run.sh` でCSRの制約、64ビットタイマー、割り込み復帰先、不正LR、
 AMO直後のロードとLR/SC予約などを検査できます。FPGAの半サイクル経路のタイミングは別途確認が必要です。
+
+### トップ階層とメモリの接続
+
+`top.sv`で`riscv_0`、`imem_0`、`dmem_0`を生成します。`riscv.sv`はCPU本体とメモリ要求・応答ポートだけを持ち、HEXファイルの指定は`top`のパラメータで行います。
+
+除算・剰余命令（DIV/DIVU/REM/REMU）は、共通の `CPU1/mdiv.sv` を使用します。
+Vivadoのプロジェクトにもこのファイルを登録してください。
+
+VivadoでのAXI4-Lite接続、UART Liteのアドレス設定、MMIO回帰テストは
+[AXI4-Lite MMIOの手順](../tests/axi_mmio/readme.md) を参照してください。

@@ -3,7 +3,7 @@
 
 module dmem #(
     parameter MEM_FILE = "/home/ttt/Desktop/riscv/RISCV/RISCV.srcs/sources_1/new/soft/data.hex"
-)(
+) (
     clk,
     is_store,
     wmem,
@@ -11,7 +11,7 @@ module dmem #(
     mem_addr,
     store_data,
     load_data
-    );
+);
 
     input wire clk;
     input wire is_store;
@@ -22,22 +22,24 @@ module dmem #(
     output reg [31:0] load_data;
 
     // Block RAM
-    (* ram_style = "block" *)reg [data_width-1:0] mem [2**total_addr_width-1: 2**inst_addr_width];  // data melmory
+    (* ram_style = "block" *)
+    reg [data_width-1:0] mem[DATA_WORD_END-1:DATA_WORD_START];  // data melmory
 
     initial begin
         if (MEM_FILE != "") $readmemh(MEM_FILE, mem);
     end
 
     // load
-    always_ff@(negedge clk) begin
-        if (is_load && mem_addr >= 4096 && mem_addr < 32768) load_data <= mem[mem_addr];
+    always_ff @(negedge clk) begin
+        if (is_load && mem_addr >= DATA_WORD_START && mem_addr < DATA_WORD_END)
+            load_data <= mem[mem_addr];
     end
 
     // store
-    always_ff@(posedge clk)begin
-        if (is_store && mem_addr >= 4096 && mem_addr < 32768) begin
-          for (integer lane=0; lane<4; lane=lane+1)
-            if (wmem[lane]) mem[mem_addr][8*lane +: 8] <= store_data[8*lane +: 8];
+    always_ff @(posedge clk) begin
+        if (is_store && mem_addr >= DATA_WORD_START && mem_addr < DATA_WORD_END) begin
+            for (integer lane = 0; lane < 4; lane = lane + 1)
+                if (wmem[lane]) mem[mem_addr][8*lane+:8] <= store_data[8*lane+:8];
         end
 
     end

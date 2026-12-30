@@ -28,19 +28,21 @@ PY
     "${prefix}nm" "$build_dir/program.elf" > "$build_dir/symbols"
     result_addr=$(awk '$3=="results" {print $1}' "$build_dir/symbols")
     done_addr=$(awk '$3=="done" {print $1}' "$build_dir/symbols")
-        sources=("CPU$cpu/riscv.sv")
+        sources=(CPU0/axi_mmio.sv CPU1/mdiv.sv "CPU$cpu/riscv.sv" "CPU$cpu/top.sv")
         case "$cpu" in
-            3|4|5|6|7|8|9|9_2|10|11|12) ;;
+            9|9_2|10|13) ;;
+            *) sources+=("CPU$cpu/imem.sv" "CPU$cpu/dmem.sv") ;;
+        esac
+        case "$cpu" in
+            3|4|5|6|7|8|9|9_2|10|11|12|13) ;;
             *) printf 'Unsupported CPU: %s\n' "$cpu" >&2; exit 1 ;;
         esac
         defines=("-DCPU_LABEL=\"$cpu\"")
         if [[ $cpu == 11 || $cpu == 12 ]]; then defines+=(-DNATIVE_EXCEPTIONS -DCPU11_LAYOUT); fi
-        if [[ $cpu == 9 || $cpu == 9_2 || $cpu == 10 ]]; then
+        if [[ $cpu == 9 || $cpu == 9_2 || $cpu == 10 || $cpu == 13 ]]; then
             sources+=("CPU$cpu/mem.sv")
             defines+=(-DUNIFIED_MEMORY)
-            if [[ $cpu == 10 ]]; then defines+=(-DNATIVE_EXCEPTIONS); fi
-        else
-            sources+=("CPU$cpu/imem.sv" "CPU$cpu/dmem.sv")
+            if [[ $cpu == 10 || $cpu == 13 ]]; then defines+=(-DNATIVE_EXCEPTIONS); fi
         fi
         "${IVERILOG:-iverilog}" -g2012 -I "CPU$cpu" "${defines[@]}" -s tb_fibonacci \
             -o "$build_dir/sim" "${sources[@]}" tests/fibonacci/tb.sv \
