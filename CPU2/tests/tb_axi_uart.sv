@@ -86,7 +86,7 @@ module tb_axi_uart;
             have_w <= 1;
         end
         if (have_aw && have_w && !m_axi_bvalid && cycle % 3 == 0) begin
-            if (saved_addr !== 32'h20000004 || saved_strb !== 4'b1111)
+            if (saved_addr !== 32'h40600004 || saved_strb !== 4'b1111)
                 $fatal(1, "bad UART write addr=%h mask=%b", saved_addr, saved_strb);
             m_axi_bvalid <= 1;
             m_axi_bresp <= error_mode == 2 ? 2'b10 : 2'b00;
@@ -103,7 +103,7 @@ module tb_axi_uart;
             have_aw <= 0; have_w <= 0;
         end
         if (m_axi_arvalid && m_axi_arready) begin
-            if (m_axi_araddr !== 32'h20000008) $fatal(1, "bad status address");
+            if (m_axi_araddr !== 32'h40600008) $fatal(1, "bad status address");
             polls <= polls + 1;
             m_axi_rdata <= cooldown > 0 ? 32'h8 : 32'h4;
             m_axi_rresp <= error_mode == 1 ? 2'b11 : 2'b00;

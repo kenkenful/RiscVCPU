@@ -165,7 +165,7 @@ module tb_regression;
         reset = 1;
         tick();
         check(dut.regfile[3] === 32'hdeadbeef, "reset writeback");
-        setup(s_inst(0,0), 32'h20020, 32'h5a);
+        setup(s_inst(0,0), 32'h40600004, 32'h5a);
         check(uart_en === 1 && uart_tx_data === 8'h5a && dut.is_store === 0,
               "UART excludes RAM");
         reset = 1;

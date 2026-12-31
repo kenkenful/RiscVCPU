@@ -1,9 +1,9 @@
 #include <stdint.h>
 
-#define UART_RX      (*(volatile const uint32_t *)0x20000000u)
-#define UART_TX      (*(volatile uint32_t *)0x20000004u)
-#define UART_STATUS  (*(volatile const uint32_t *)0x20000008u)
-#define UART_CONTROL (*(volatile uint32_t *)0x2000000cu)
+#define UART_RX      (*(volatile const uint32_t *)0x40600000u)
+#define UART_TX      (*(volatile uint32_t *)0x40600004u)
+#define UART_STATUS  (*(volatile const uint32_t *)0x40600008u)
+#define UART_CONTROL (*(volatile uint32_t *)0x4060000cu)
 
 #define UART_RX_VALID (1u << 0)
 #define UART_TX_FULL  (1u << 3)

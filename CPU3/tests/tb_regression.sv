@@ -135,7 +135,7 @@ module tb_regression;
         reset = 1;
         tick();
         check(dut.riscv_0.regfile[3] === 32'hdeadbeef, "reset writeback");
-        setup(s_inst(0,0), 32'h20020, 32'h5a);
+        setup(s_inst(0,0), 32'h40600004, 32'h5a);
         check(uart_en === 1 && uart_tx_data === 8'h5a && dut.riscv_0.is_store === 0,
               "UART excludes RAM");
         reset = 1;
@@ -228,7 +228,7 @@ module tb_regression;
         fault_test(i_inst(0,4,7'h03), 32'h20000, 0, 5);
         fault_test(s_inst(0,0), 32'h20000, 0, 7);
         // UART address would alias a valid low RAM index if truncated incorrectly.
-        setup(s_inst(0,0), 32'h20020, 32'h5a);
+        setup(s_inst(0,0), 32'h40600004, 32'h5a);
         dut.dmem_0.mem[8] = 32'h11223344;
         tick();
         check(!trap && dut.dmem_0.mem[8] === 32'h11223344, "UART cannot alias RAM");

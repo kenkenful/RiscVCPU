@@ -4,19 +4,18 @@
 
 リセット後はCPU13と同じ共有BRAMの`0x0000_0000`から実行します。
 `boot.c`がオンボードmicroSDからRAWバイナリを読み出し、AXI InterconnectとMIGを
-経由してDDR2の`0x2002_0000`にコピーします。転送後は`FENCE.I`を実行し、
-`0x2002_0000`の`_start`へジャンプします。
+経由してDDR2の`0x8000_0000`にコピーします。転送後は`FENCE.I`を実行し、
+`0x8000_0000`の`_start`へジャンプします。
 
 | CPUアドレス | 用途 |
 | --- | --- |
 | `0x0000_0000〜0x0000_3fff` | 共有BRAM。ブートコード、データ、起動時スタック |
-| `0x2000_0000〜0x2000_ffff` | AXI UART Lite、115200 baud、8N1 |
-| `0x2001_0000〜0x2001_ffff` | AXI Quad SPI、Nexys A7オンボードmicroSD |
-| `0x2002_0000〜0x2002_ffff` | AXI Interconnectに割り当てるDDR2試験領域、64 KiB |
-| `0x2002_0000〜0x2002_3fff` | 上のDDR2試験領域内のアプリとスタック |
+| `0x4060_0000〜0x4060_ffff` | AXI UART Lite、115200 baud、8N1 |
+| `0x44a0_0000〜0x44a0_ffff` | AXI Quad SPI、Nexys A7オンボードmicroSD |
+| `0x8000_0000〜0x87ff_ffff` | AXI Interconnectに割り当てるDDR2領域、128 MiB |
+| `0x8000_0000〜0x8000_3fff` | 上のDDR2領域内のアプリとスタック |
 
-Nexys A7のDDR2は128 MiBです。このテストでは指定ベース`0x2002_0000`に整列する
-64 KiBの範囲を使います。アドレス`0x2002_4000`と`0x2002_c000`で、異なる
+Nexys A7のDDR2全体を `0x8000_0000` からマップします。アドレス`0x8000_fffc`と`0x87ff_fffc`で、異なる
 DDRアドレスの分離とバイト書き込みを検査します。
 [Digilent Nexys A7リファレンスマニュアル](https://digilent.com/reference/_media/reference/programmable-logic/nexys-a7/nexys-a7_rm.pdf#page=11)
 
@@ -86,5 +85,5 @@ CPU14/tests/run.sh
 ```
 
 Icarus VerilogとRISC-V GCCを使います。BRAMからの起動、SDの複数セクタ読み出し、
-DDRへのバイト書き込みと`0x2002_0000`からの命令フェッチ、UARTの結果、
+DDRへのバイト書き込みと`0x8000_0000`からの命令フェッチ、UARTの結果、
 DDRのAXIエラー時の停止を検査します。

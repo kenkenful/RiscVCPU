@@ -20,8 +20,9 @@ module ddr_cache (
 );
     localparam INDEX_WIDTH = 10;
     localparam ENTRY_COUNT = 2 ** INDEX_WIDTH;
-    // DDR窓は64 KiB境界に整列する。窓内のワード番号の上位4ビットがタグ。
-    localparam TAG_WIDTH = 16 - 2 - INDEX_WIDTH;
+    // DDR窓は容量境界に整列する。窓内のアドレスからタグを取り出す。
+    localparam DDR_ADDR_WIDTH = $clog2(DDR_END - DDR_BASE);
+    localparam TAG_WIDTH = DDR_ADDR_WIDTH - 2 - INDEX_WIDTH;
     (* ram_style = "block" *) reg [32+TAG_WIDTH-1:0] entries [0:ENTRY_COUNT-1];
     reg [ENTRY_COUNT-1:0] valid;
 
@@ -33,7 +34,7 @@ module ddr_cache (
     wire ddr_request = req_addr >= DDR_BASE && req_addr < DDR_END;
     wire [INDEX_WIDTH-1:0] req_index = req_addr[INDEX_WIDTH+1:2];
     wire [INDEX_WIDTH-1:0] bus_index = bus_addr[INDEX_WIDTH+1:2];
-    wire [TAG_WIDTH-1:0] bus_tag = bus_addr[15:INDEX_WIDTH+2];
+    wire [TAG_WIDTH-1:0] bus_tag = bus_addr[DDR_ADDR_WIDTH-1:INDEX_WIDTH+2];
     wire lookup_read = !reset && state == IDLE && req_valid && ddr_request && !req_write;
     wire refill = bus_valid && bus_ready && !bus_error && cached && !bus_write && !invalidate;
     wire [INDEX_WIDTH-1:0] entry_addr = refill ? bus_index : req_index;

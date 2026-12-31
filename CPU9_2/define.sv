@@ -38,8 +38,8 @@ parameter NOT_DEFINED                = 16;
 
 
 // memory mapped
-parameter MEMMAP_BASE_ADDR  = 32'h20000000;
-parameter UART_TX_ADDR      = 32'h20000010;
+localparam [31:0] UART_MMIO_BASE = 32'h4060_0000;
+parameter UART_TX_ADDR      = UART_MMIO_BASE + 32'h4;
 parameter MTIME_ADDR        = 32'h20000020;
 parameter MTIMECMP_ADDR     = 32'h20000040;
 

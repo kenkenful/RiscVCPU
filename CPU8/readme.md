@@ -25,7 +25,8 @@ is_stoll = (is_load_mem & ((rd_mem == rs1_ex) | (rd_mem == rs2_ex)));
 ```
 
 
-UARTは `define.sv` の `UART_TX_ADDR`（`0x20000010`）への `SB` に対応します。
+UARTの送信アドレスは `0x4060_0004`（`UART_MMIO_BASE + 4`）です。
+`AXI_MMIO=0` ではこのアドレスへの `SB` で直接送信し、`AXI_MMIO=1` では同じアドレスをAXI UART Liteの送信FIFOとして使います。
 同アドレスへのロードや `SH` / `SW` はアクセス異常として扱います。
 ロード依存判定に使う `uses_rs1` / `uses_rs2` はパイプライン構造体で保持し、
 即値をレジスタ番号と誤認して不要なストールを起こすことを防ぎます。

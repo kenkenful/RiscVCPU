@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 module tb_axi_mmio;
-    reg [31:0] mmio_base = 32'h20000000;
+    reg [31:0] mmio_base = 32'h40600000;
     reg clk = 0, reset = 1;
     always #5 clk = ~clk;
 
@@ -208,9 +208,9 @@ module tb_axi_mmio;
     initial begin
         for (integer scenario = 0; scenario < 4; scenario = scenario + 1) run_case(scenario);
 `ifdef CPU13
-        mmio_base = 32'h2001_0000;
+        mmio_base = 32'h44a0_0000;
         for (integer scenario = 0; scenario < 4; scenario = scenario + 1) run_case(scenario);
-        $display("PASS AXI Quad SPI MMIO window at 0x20010000");
+        $display("PASS AXI Quad SPI MMIO window at 0x44a00000");
 `endif
         // Cancel an in-flight division and run a different instruction at reset PC.
         reset = 1;

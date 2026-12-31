@@ -11,10 +11,10 @@ CPU15のマルチサイクルCPUとSDブートをベースに、DDR2向けのBRA
 | CPUアドレス | 用途 |
 | --- | --- |
 | `0x0000_0000〜0x0000_3fff` | 共有BRAM。ブートコード、データ、起動時スタック |
-| `0x2000_0000〜0x2000_ffff` | AXI UART Lite、115200 baud、8N1 |
+| `0x4060_0000〜0x4060_ffff` | AXI UART Lite、115200 baud、8N1 |
 | `0x2000_4000` / `0x2000_4004` | hart 0 の `mtimecmp`（下位 / 上位32ビット） |
 | `0x2000_bff8` / `0x2000_bffc` | `mtime`（下位 / 上位32ビット） |
-| `0x2001_0000〜0x2001_ffff` | AXI Quad SPI、Nexys A7オンボードmicroSD |
+| `0x44a0_0000〜0x44a0_ffff` | AXI Quad SPI、Nexys A7オンボードmicroSD |
 | `0x8000_0000〜0x87ff_ffff` | AXI Interconnectに割り当てるDDR2領域、128 MiB |
 | `0x8000_0000〜0x8000_3fff` | 上のDDR2領域内のアプリとスタック |
 

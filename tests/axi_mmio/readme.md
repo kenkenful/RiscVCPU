@@ -1,7 +1,7 @@
 # CPU3〜CPU14のAXI4-Lite MMIO
 
 各CPUの `top` は、32ビットAXI4-Liteマスター `m_axi` を公開します。
-既定のMMIO範囲は `0x20000000`〜`0x2000ffff` です。
+既定のMMIO範囲は `0x40600000`〜`0x4060ffff` です。
 CPU3〜CPU12ではこの範囲をRTL内で固定しています。
 
 - CPU3〜CPU13（CPU9_2を含む）は、命令と通常データを従来の内蔵RAMで扱い、MMIOアクセスを共通の `CPU0/axi_mmio.sv` に渡します。Vivadoには対象CPUのRTLに加えて、このファイルを登録し、`top.sv` をトップにします。
@@ -10,12 +10,12 @@ CPU3〜CPU12ではこの範囲をRTL内で固定しています。
 ## AXI UART Liteへの接続
 
 `m_axi` をAXI InterconnectまたはSmartConnectへ接続し、UART Liteのベースアドレスを
-`0x20000000` に割り当てます。CPUとUART Liteは同じクロックと整合したリセットを使います。
+`0x40600000` に割り当てます。CPUとUART Liteは同じクロックと整合したリセットを使います。
 CPUの `reset` はHigh有効、AXI側の `aresetn` はLow有効です。
 取引中にリセットする場合は、CPUと接続先を一緒にリセットします。
 
-ソフトウェアは `0x20000008` のbit 3（TX FIFO満杯）が0になるまでポーリングし、
-`0x20000004` に文字を32ビットストアします。既存の `uart_en` / `uart_tx_data` を使う
+ソフトウェアは `0x40600008` のbit 3（TX FIFO満杯）が0になるまでポーリングし、
+`0x40600004` に文字を32ビットストアします。既存の `uart_en` / `uart_tx_data` を使う
 サンプルを動かす場合は、`top` の `AXI_MMIO=0` で従来の出力が使えます。
 CPU10〜CPU14では内部タイマーが `0x20000020`〜`0x20000027` および
 `0x20000040`〜`0x20000047` のうち、各CPUの `MTIME_ADDR` / `MTIMECMP_ADDR` で

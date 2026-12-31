@@ -24,7 +24,14 @@ module tb_sd_ddr;
 
     localparam [31:0] SD_LBA = 23;
     reg [7:0] image [0:16383];
-    reg [31:0] ddr [0:16383];
+    reg [31:0] ddr [0:16384];
+    // Model the first 64 KiB and the final word of DDR.
+    function automatic integer ddr_word(input [31:0] addr);
+        if (addr[31:16] == 16'h8000) return int'(addr[15:2]);
+        if (addr == 32'h87fffffc) return 16384;
+        $fatal(1, "Unexpected DDR model address %h", addr);
+        return 0;
+    endfunction
     integer image_size, blocks = 0, fetches = 0, uart_count = 0;
     string expected_uart = "BOOT: SD to DDR start\015\012BOOT: SD to DDR complete\015\012DDR OK\015\012TASK A\015\012TASK B\015\012TASK C\015\012TASK A\015\012TASK B\015\012TASK C\015\012TASK A\015\012TASK B\015\012TASK C\015\012";
     string boot_uart = "BOOT: SD to DDR start\015\012BOOT: SD to DDR complete\015\012DDR OK\015\012";
@@ -106,12 +113,12 @@ module tb_sd_ddr;
         image_size = $fread(image, fd);
         $fclose(fd);
         if (image_size < 513) $fatal(1, "Expected a multi-sector image");
-        for (integer i = 0; i < 16384; i = i + 1) ddr[i] = 0;
+        for (integer i = 0; i <= 16384; i = i + 1) ddr[i] = 0;
         repeat (3) @(negedge clk);
         reset = 0;
         if (error_mode == 3) begin
             // Exercise the serialized read/write pair against the AXI DDR model.
-            dut.mem0.mem[0] = 32'h200240b7; // lui x1,0x20024
+            dut.mem0.mem[0] = 32'h800040b7; // lui x1,0x80004
             dut.mem0.mem[1] = 32'h00500113; // addi x2,x0,5
             dut.mem0.mem[2] = {5'd0, 2'b00, 5'd2, 5'd1, 3'b010, 5'd3, 7'h2f}; // amoadd.w
             dut.mem0.mem[3] = {5'd2, 2'b00, 5'd0, 5'd1, 3'b010, 5'd4, 7'h2f}; // lr.w
@@ -149,7 +156,7 @@ module tb_sd_ddr;
             wait (uart_count == expected_uart.len());
             if (blocks != (image_size+511)/512)
                 $fatal(1, "Wrong number of SD sectors");
-            if (!timer_tasks && (ddr[4096] !== 32'h1234cc78 || ddr[12288] !== 32'ha5a55a5a))
+            if (!timer_tasks && (ddr[16383] !== 32'h1234cc78 || ddr[16384] !== 32'ha5a55a5a))
                 $fatal(1, "DDR data test missing");
             if (timer_tasks && timer_irqs != 8)
                 $fatal(1, "Expected eight timer interrupts, got %0d", timer_irqs);
@@ -205,20 +212,20 @@ module tb_sd_ddr;
                 have_w <= 0;
                 m_axi_bvalid <= 1;
                 m_axi_bresp <= 0;
-                if (awaddr[31:16] == 16'h2002 && error_mode == 1) begin
+                if (awaddr >= 32'h80000000 && awaddr < 32'h88000000 && error_mode == 1) begin
                     m_axi_bresp <= 2'b10;
-                end else if (awaddr[31:16] == 16'h2002) begin
+                end else if (awaddr >= 32'h80000000 && awaddr < 32'h88000000) begin
                     for (integer lane = 0; lane < 4; lane = lane + 1)
-                        if (wstrb[lane]) ddr[awaddr[15:2]][8*lane+:8] <= wdata[8*lane+:8];
+                        if (wstrb[lane]) ddr[ddr_word(awaddr)][8*lane+:8] <= wdata[8*lane+:8];
                 end else case (awaddr)
-                    32'h20010040, 32'h20010060: ;
-                    32'h20010070: begin
+                    32'h44a00040, 32'h44a00060: ;
+                    32'h44a00070: begin
                         sd_selected = !wdata[0];
                         sent = 0;
                         incoming = 0;
                     end
-                    32'h20010068: sd_transfer(wdata[7:0]);
-                    32'h20000004: begin
+                    32'h44a00068: sd_transfer(wdata[7:0]);
+                    32'h40600004: begin
                         // 行の先頭でSPを確認し、別スタックへの切り替えと同じSPへの復帰を検証する。
                         if (error_mode == 0 && uart_count >= boot_uart.len() &&
                             (uart_count - boot_uart.len()) % TASK_LINE_BYTES == 0) begin
@@ -229,8 +236,8 @@ module tb_sd_ddr;
                                 $fatal(1, "Task changed outside the timer schedule");
                             if (line < TASK_COUNT) begin
                                 if (dut.riscv_0.regfile[2][3:0] !== 0 ||
-                                    dut.riscv_0.regfile[2] < 32'h20020000 ||
-                                    dut.riscv_0.regfile[2] >= 32'h20024000)
+                                    dut.riscv_0.regfile[2] < 32'h80000000 ||
+                                    dut.riscv_0.regfile[2] >= 32'h80004000)
                                     $fatal(1, "Invalid DDR task stack pointer");
                                 for (integer earlier = 0; earlier < task_index; earlier = earlier + 1)
                                     if (task_sp[earlier] == dut.riscv_0.regfile[2])
@@ -258,19 +265,19 @@ module tb_sd_ddr;
                 have_ar <= 0;
                 m_axi_rvalid <= 1;
                 m_axi_rresp <= 0;
-                if (araddr[31:16] == 16'h2002) begin
-                    m_axi_rdata <= ddr[araddr[15:2]];
+                if (araddr >= 32'h80000000 && araddr < 32'h88000000) begin
+                    m_axi_rdata <= ddr[ddr_word(araddr)];
                     if ((error_mode == 4 && ddr_fetch) || (error_mode == 2 && !ddr_fetch))
                         m_axi_rresp <= 2'b10;
                     if (ddr_fetch) begin
-                        if (fetches == 0 && araddr != 32'h20020000)
+                        if (fetches == 0 && araddr != 32'h80000000)
                             $fatal(1, "Wrong DDR entry point");
                         fetches <= fetches + 1;
                     end else data_reads <= data_reads + 1;
                 end else case (araddr)
-                    32'h20000008: m_axi_rdata <= 0;
-                    32'h20010064: m_axi_rdata <= sd_pending ? 0 : 1;
-                    32'h2001006c: begin
+                    32'h40600008: m_axi_rdata <= 0;
+                    32'h44a00064: m_axi_rdata <= sd_pending ? 0 : 1;
+                    32'h44a0006c: begin
                         if (!sd_pending) $fatal(1, "SD RX FIFO underflow");
                         m_axi_rdata <= {24'b0, sd_rx};
                         sd_pending = 0;

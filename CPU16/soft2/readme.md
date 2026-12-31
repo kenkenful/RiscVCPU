@@ -21,7 +21,7 @@ vivado -mode batch -source CPU16/vivado/build.tcl -tclargs \
 
 新しいビットストリームをFPGAに書き込み、同じビルドの `CPU16/soft2/test.sd.bin` をSDカードの
 LBA 0に書き込みます。RAW書き込みの手順は [CPU16の実機手順](../readme.md#実機) を参照してください。
-ブートローダーはSDからDDRの `0x2002_0000` にアプリをコピーし、DDRから実行します。
+ブートローダーはSDからDDRの `0x8000_0000` にアプリをコピーし、DDRから実行します。
 
 UART（115200 baud、8N1）には次のように出力されます。
 

@@ -1,4 +1,4 @@
-#define UART_BASE        0x20000000u
+#define UART_BASE        0x40600000u
 #define UART_TX_ADDR     (UART_BASE + 0x04u)
 #define UART_STATUS_ADDR (UART_BASE + 0x08u)
 #define UART_TX_FULL     (1u << 3)

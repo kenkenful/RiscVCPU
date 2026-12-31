@@ -55,10 +55,10 @@ Vivado 2024.2で`mem`をArtix-7 `xc7a100tcsg324-1`向けに単体合成し、
 
 | アドレス | 用途 |
 | --- | --- |
-| 0x20000010 | UART送信（SBのみ） |
+| 0x40600004 | UART送信（SBのみ） |
 | 0x20000020 / 0x20000024 | mtime下位／上位 |
 | 0x20000040 / 0x20000044 | mtimecmp下位／上位 |
-| 0x20010000〜0x2001ffff | AXI Quad SPI（`AXI_MMIO=1`時） |
+| 0x44a00000〜0x44a0ffff | AXI Quad SPI（`AXI_MMIO=1`時） |
 
 UARTはデータとイネーブルだけを出力し、ready/busy待機はありません。
 タイマーはMモードのLW/SW専用で、mtimeは毎クロック進みます。MTIPはmtime >= mtimecmpを反映します。
@@ -74,7 +74,7 @@ AMOADD/AND/OR/XOR/SWAP/MIN/MAX/MINU/MAXU.W、LR.W、SC.Wを実装します。
 ## RAW SDカードから起動する
 
 UART LiteとAXI Quad SPIのアドレスは`define.sv`の固定値で、それぞれ
-`0x2000_0000`と`0x2001_0000`を先頭とする64 KiBです。
+`0x4060_0000`と`0x44a0_0000`を先頭とする64 KiBです。
 
 ```sh
 SD_BOOT_LBA=0 CPU13/soft/make
@@ -104,7 +104,7 @@ sudo dd if=CPU13/soft/test.sd.bin of=/dev/disk/by-id/対象のSDカード \
 ### Vivado Block Design
 
 1. `top.m_axi`をAXI SmartConnectまたはAXI Interconnect経由でAXI Quad SPIの`S_AXI`に接続します。
-   Address EditorでAXI Quad SPIを`0x2001_0000`、範囲64 KiBに割り当てます。
+   Address EditorでAXI Quad SPIを`0x44a0_0000`、範囲64 KiBに割り当てます。
 2. AXI Quad SPI IPは **Legacy / AXI4-Lite、Standard SPI（1ビット）、Master、8-bit、FIFO有効**に設定します。
    `boot.c`はSPI mode 0・MSB firstでSS0を使います。起動中は初期化に使う
    400 kHz以下のSPIクロックで動作させます。

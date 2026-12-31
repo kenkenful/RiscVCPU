@@ -1,6 +1,5 @@
 `default_nettype none
 
-`define UART_TX_ADDR 32'h20020
 
 module riscv #(
     parameter AXI_MMIO = 1'b0
@@ -29,8 +28,9 @@ module riscv #(
     mmio_rdata
 );
 
-    // AXI UART Liteのアドレス範囲は0x20000000～0x2000ffff。
-    localparam [31:0] MMIO_BASE = 32'h20000000;
+    // AXI UART Liteのアドレス範囲は0x40600000～0x4060ffff。
+    localparam [31:0] UART_MMIO_BASE = 32'h4060_0000;
+    localparam [31:0] UART_TX_ADDR = UART_MMIO_BASE + 32'h4;
     localparam [31:0] MMIO_MASK = 32'hffff0000;
 
     // 外部メモリとの接続。クロック同期・非同期の動作は各メモリ側で維持します。
@@ -382,7 +382,7 @@ module riscv #(
                 default: store_data = 0;
               endcase
               
-              if (!AXI_MMIO && (alu_out == `UART_TX_ADDR)) begin
+              if (!AXI_MMIO && (alu_out == UART_TX_ADDR)) begin
                    is_store = 0; // MMIO must not write the RAM array.
                    uart_en = 1;
                    uart_tx_data = store_data[7:0];
@@ -528,7 +528,7 @@ module riscv #(
              ((i_lw || i_sw) && (alu_out[1:0] != 0)))) begin
             fault = 1;
             fault_cause = is_store ? 6 : 4;
-        end else if ((is_load || is_store) && !(AXI_MMIO && ((alu_out & MMIO_MASK) == MMIO_BASE)) && (alu_out[31:DMEM_ADDR_WIDTH+2] != 0)) begin
+        end else if ((is_load || is_store) && !(AXI_MMIO && ((alu_out & MMIO_MASK) == UART_MMIO_BASE)) && (alu_out[31:DMEM_ADDR_WIDTH+2] != 0)) begin
             fault = 1;
             fault_cause = is_store ? 7 : 5;
         end
@@ -542,7 +542,7 @@ module riscv #(
         end
 
         mmio_access = !reset && !trap && !fault &&
-                      (is_load || is_store) && (AXI_MMIO && ((alu_out & MMIO_MASK) == MMIO_BASE));
+                      (is_load || is_store) && (AXI_MMIO && ((alu_out & MMIO_MASK) == UART_MMIO_BASE));
         if (mmio_access && mmio_ready && mmio_error) begin
             fault = 1;
             fault_cause = is_store ? 7 : 5;

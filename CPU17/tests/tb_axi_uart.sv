@@ -259,15 +259,15 @@ module tb_sd_ddr;
                     for (integer lane = 0; lane < 4; lane = lane + 1)
                         if (wstrb[lane]) ddr[ddr_word(awaddr)][8*lane+:8] <= wdata[8*lane+:8];
                 end else case (awaddr)
-                    32'h20010040, 32'h20010060: ;
-                    32'h20010070: begin
+                    32'h44a00040, 32'h44a00060: ;
+                    32'h44a00070: begin
                         sd_selected = !wdata[0];
                         sent = 0;
                         incoming = 0;
                     end
-                    32'h20010068: sd_transfer(wdata[7:0]);
-                    32'h2000000c: uart_irq_enabled <= wdata[4];
-                    32'h20000004: begin
+                    32'h44a00068: sd_transfer(wdata[7:0]);
+                    32'h4060000c: uart_irq_enabled <= wdata[4];
+                    32'h40600004: begin
                         if (!timer_tasks && uart_count >= boot_uart.len() &&
                             (dut.riscv_0.csr_reg.mstatus.mie ||
                              dut.riscv_0.csr_reg.mcause !== 32'h8000000b))
@@ -321,15 +321,15 @@ module tb_sd_ddr;
                         fetches <= fetches + 1;
                     end else data_reads <= data_reads + 1;
                 end else case (araddr)
-                    32'h20000000: begin
+                    32'h40600000: begin
                         if (uart_rx_index >= uart_rx_available)
                             $fatal(1, "UART RX FIFO underflow");
                         m_axi_rdata <= {24'b0, UART_TEST_INPUT[31-8*uart_rx_index-:8]};
                         uart_rx_index <= uart_rx_index + 1;
                     end
-                    32'h20000008: m_axi_rdata <= {31'b0, uart_rx_index < uart_rx_available};
-                    32'h20010064: m_axi_rdata <= sd_pending ? 0 : 1;
-                    32'h2001006c: begin
+                    32'h40600008: m_axi_rdata <= {31'b0, uart_rx_index < uart_rx_available};
+                    32'h44a00064: m_axi_rdata <= sd_pending ? 0 : 1;
+                    32'h44a0006c: begin
                         if (!sd_pending) $fatal(1, "SD RX FIFO underflow");
                         m_axi_rdata <= {24'b0, sd_rx};
                         sd_pending = 0;

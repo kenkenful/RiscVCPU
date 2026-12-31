@@ -1,4 +1,4 @@
-`define UART_ADDR 32'h20000010
+`define UART_ADDR 32'h40600004
 `define IMEM dut.mem0.mem
 `define DMEM dut.mem0.mem
 `define DATA_LIMIT 32'h4000

@@ -1,6 +1,6 @@
 #include <stdint.h>
 
-#define UART_BASE        0x20000000u
+#define UART_BASE        0x40600000u
 #define UART_TX_ADDR     (UART_BASE + 0x04u)
 #define UART_STATUS_ADDR (UART_BASE + 0x08u)
 #define UART_TX_FULL     (1u << 3)
@@ -22,8 +22,8 @@ static void uart_puts(const char *message)
 
 static int ddr_test(void)
 {
-    volatile unsigned int *low = (volatile unsigned int *)0x20024000u;
-    volatile unsigned int *high = (volatile unsigned int *)0x2002c000u;
+    volatile unsigned int *low = (volatile unsigned int *)0x8000fffcu;
+    volatile unsigned int *high = (volatile unsigned int *)0x87fffffcu;
 
     // アドレスの異なる2ワードと、バイト単位の書き込みを確認します。
     *low = 0x12345678u;

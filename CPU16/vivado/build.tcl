@@ -116,10 +116,10 @@ foreach {direction port pin} {
 }
 
 set cpu_addr [get_bd_addr_spaces cpu/m_axi]
-assign_bd_address -target_address_space $cpu_addr -offset 0x20020000 -range 64K \
+assign_bd_address -target_address_space $cpu_addr -offset 0x80000000 -range 128M \
     [get_bd_addr_segs -of_objects [get_bd_intf_pins mig/S_AXI]]
-assign_bd_address -target_address_space $cpu_addr -offset 0x20000000 -range 64K [get_bd_addr_segs uart/S_AXI/Reg]
-assign_bd_address -target_address_space $cpu_addr -offset 0x20010000 -range 64K [get_bd_addr_segs spi/AXI_LITE/Reg]
+assign_bd_address -target_address_space $cpu_addr -offset 0x40600000 -range 64K [get_bd_addr_segs uart/S_AXI/Reg]
+assign_bd_address -target_address_space $cpu_addr -offset 0x44a00000 -range 64K [get_bd_addr_segs spi/AXI_LITE/Reg]
 validate_bd_design
 save_bd_design
 set bd [get_files */system.bd]

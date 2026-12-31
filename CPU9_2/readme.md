@@ -21,7 +21,7 @@ is_stoll_j  = ((de.i_beq | de.i_bne | de.i_blt | de.i_bge | de.i_bltu | de.i_bge
 ```
 
 
-UART送信は `define.sv` の `UART_TX_ADDR`（`0x20000010`）への `SB` に対応します。
+UART送信は `define.sv` の `UART_TX_ADDR`（`0x40600004`）への `SB` に対応します。
 同アドレスへのロード、`SH`、`SW` はアクセス異常となります。
 ロード依存判定は命令が実際に使用するソースレジスタだけを対象にします。
 `FENCE.I` は後続命令の分岐待ちより優先して先読みを破棄し、次の命令を再フェッチします。

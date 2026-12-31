@@ -15,6 +15,8 @@ module top #(
     input wire reset,
 
     input wire ddr_ready,
+    (* X_INTERFACE_INFO = "xilinx.com:signal:interrupt:1.0 uart_irq INTERRUPT" *)
+    (* X_INTERFACE_PARAMETER = "XIL_INTERFACENAME uart_irq, SENSITIVITY EDGE_RISING" *)
     input wire uart_irq,
     output wire ddr_fault,
     output wire uart_en,

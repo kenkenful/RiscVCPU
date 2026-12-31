@@ -117,7 +117,7 @@ module tb_regression;
         run_to_trap(3,4);
         check(dut.dmem_0.mem[64] === 32'h12345678,"SW");
         alu(i_inst(0,2,7'h03),32'h100,0,32'h12345678);
-        setup(s_inst(0,0),(`CPU_LEVEL == 6 ? 32'h00020020 : 32'h20000010),32'h5a);
+        setup(s_inst(0,0),32'h40600004,32'h5a);
         dut.dmem_0.mem[4] = 32'h11223344;
         run_to_trap(3,4);
         check(uart_count == 1 && last_uart === 8'h5a && dut.dmem_0.mem[4] === 32'h11223344,
@@ -185,7 +185,7 @@ module tb_regression;
         // Reset while a live instruction is in execute, before the RAM edge.
         for (integer kind=0;kind<3;kind=kind+1) begin
             setup(kind==0 ? s_inst(0,2) : kind==1 ? i_inst(1,0,7'h13) : s_inst(0,0),
-                  kind==2 ? (`CPU_LEVEL == 6 ? 32'h00020020 : 32'h20000010):32'h100,32'h5a);
+                  kind==2 ? 32'h40600004:32'h100,32'h5a);
             dut.dmem_0.mem[64] = 32'h11223344;
             while (dut.riscv_0.valid_ex !== 1) tick();
             reset = 1;

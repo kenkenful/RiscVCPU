@@ -8,7 +8,7 @@ int main() {
     //int num = add(11, 15);
     //unsigned char num = *(volatile unsigned char*)0x100;
     //volatile unsigned char num = *(volatile unsigned char*)0x100;
-    //*(volatile unsigned char*)(0x20020) = (unsigned char)num;
+    //*(volatile unsigned char*)(0x40600004) = (unsigned char)num;
     //for(;;) {}
     return 0;
 }   

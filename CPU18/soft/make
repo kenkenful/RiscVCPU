@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+set -euo pipefail
+if (( $# != 0 && $# != 2 )); then
+    printf 'Usage: %s [Image board.dtb]\n' "$0" >&2
+    exit 1
+fi
+if (( $# == 2 )); then
+    kernel=$(realpath -- "$1")
+    dtb=$(realpath -- "$2")
+fi
+cd "$(dirname "$0")"
+
+gcc=${RISCV_GCC:-/opt/riscv/bin/riscv32-unknown-elf-gcc}
+prefix=${gcc%gcc}
+libgcc=$("$gcc" -march=rv32i -mabi=ilp32 -print-libgcc-file-name)
+
+build_dir=$(mktemp -d)
+trap 'rm -rf "$build_dir"' EXIT
+sd_lba=${SD_BOOT_LBA:-0}
+ddr_app_base=0x80000000
+
+boot_flags=()
+sd_image=test.sd.bin
+"$gcc" -march=rv32i -mabi=ilp32 -c start.S -o "$build_dir/start.o"
+if (( $# == 2 )); then
+    image_bytes=$(wc -c < "$kernel")
+    dtb_bytes=$(wc -c < "$dtb")
+    boot_flags=(-DBOOT_DTB_ADDRESS=0x87f00000 -DBOOT_DTB_BYTES="$dtb_bytes")
+    sd_image=linux.sd.bin
+else
+    "$gcc" -march=rv32i_zicsr -mabi=ilp32 -Os -msmall-data-limit=0 -ffreestanding -fno-builtin \
+        -ffunction-sections -fdata-sections -fstack-usage -c uart_irq.c -o "$build_dir/test.o"
+    "${prefix}ld" -m elf32lriscv --no-relax --gc-sections -static \
+        --defsym=__ram_origin="$ddr_app_base" --defsym=__ram_length=0x4000 --defsym=__stack_size=1024 \
+        "$build_dir/start.o" "$build_dir/test.o" "$libgcc" -T link.ld -o "$build_dir/test.elf"
+    "${prefix}objcopy" -O binary "$build_dir/test.elf" "$build_dir/test.sd.bin"
+    image_bytes=$(wc -c < "$build_dir/$sd_image")
+fi
+
+# boot.cはBRAMの0x0000から実行します。
+"$gcc" -march=rv32i_zicsr_zifencei -mabi=ilp32 -Os -msmall-data-limit=0 -ffreestanding -fno-builtin \
+    -ffunction-sections -fdata-sections -fstack-usage -DBOOT_LOAD_ADDRESS="$ddr_app_base" \
+    -DSD_BOOT_LBA="$sd_lba" -DBOOT_IMAGE_BYTES="$image_bytes" \
+    "${boot_flags[@]}" -c boot.c -o "$build_dir/boot.o"
+"${prefix}ld" -m elf32lriscv --no-relax --gc-sections -static --defsym=__ram_length=0x4000 \
+    "$build_dir/start.o" "$build_dir/boot.o" -T link.ld -o "$build_dir/boot.elf"
+"${prefix}objcopy" -O binary --gap-fill 0 --pad-to 0x4000 "$build_dir/boot.elf" "$build_dir/boot.bin"
+od -An -tx4 -w4 -v --endian=little "$build_dir/boot.bin" > "$build_dir/boot.hex"
+
+if (( $# == 2 )); then
+    cp -- "$kernel" "$build_dir/$sd_image"
+    truncate -s "$(( (image_bytes + 511) / 512 * 512 ))" "$build_dir/$sd_image"
+    cat -- "$dtb" >> "$build_dir/$sd_image"
+fi
+
+mv "$build_dir/boot.hex" "$build_dir/$sd_image" .
+printf 'boot.hex: BRAM initial image at 0x00000000\n%s: %s bytes starting at SD sector %s, DDR entry %s\n' \
+    "$sd_image" "$(wc -c < "$sd_image")" "$sd_lba" "$ddr_app_base"

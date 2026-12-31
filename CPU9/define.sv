@@ -1,6 +1,10 @@
 `ifndef _define_
 `define _define_
 
+// AXI UART Lite
+localparam [31:0] UART_MMIO_BASE = 32'h4060_0000;
+parameter UART_TX_ADDR = UART_MMIO_BASE + 32'h4;
+
 typedef struct packed{
     reg i_auipc ;
     reg i_lui   ;

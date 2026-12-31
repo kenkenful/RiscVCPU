@@ -1,7 +1,7 @@
 #include <stdint.h>
 
-#define UART_TX     (*(volatile uint32_t *)0x20000004u)
-#define UART_STATUS (*(volatile const uint32_t *)0x20000008u)
+#define UART_TX     (*(volatile uint32_t *)0x40600004u)
+#define UART_STATUS (*(volatile const uint32_t *)0x40600008u)
 #define UART_TX_FULL (1u << 3)
 #define MTIME_LOW    (*(volatile const uint32_t *)0x20000020u)
 #define MTIME_HIGH   (*(volatile const uint32_t *)0x20000024u)

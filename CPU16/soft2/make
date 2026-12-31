@@ -12,9 +12,9 @@ libgcc=$("$gcc" -march=rv32i -mabi=ilp32 -print-libgcc-file-name)
 build_dir=$(mktemp -d)
 trap 'rm -rf "$build_dir"' EXIT
 sd_lba=${SD_BOOT_LBA:-0}
-ddr_app_base=0x20020000
+ddr_app_base=0x80000000
 
-# test.cをDDRの0x20020000から実行するRAW SDカード用イメージにします。
+# test.cをDDRの0x80000000から実行するRAW SDカード用イメージにします。
 "$gcc" -march=rv32i -mabi=ilp32 -c "$common/start.S" -o "$build_dir/start.o"
 "$gcc" -march=rv32i_zicsr -mabi=ilp32 -c context.S -o "$build_dir/context.o"
 "$gcc" -march=rv32i_zicsr -mabi=ilp32 -Os -msmall-data-limit=0 -ffreestanding -fno-builtin \

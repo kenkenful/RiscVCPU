@@ -2,17 +2,12 @@
 `define IMEM dut.mem0.mem
 `define DMEM dut.mem0.mem
 `define DATA_LIMIT 32'h4000
-`define UART_ADDR 32'h20020
 `else
 `define IMEM dut.imem_0.mem
 `define DMEM dut.dmem_0.mem
 `define DATA_LIMIT 32'h20000
-`define UART_ADDR 32'h20000010
 `endif
-`ifdef DECODE_BRANCH
-`undef UART_ADDR
-`define UART_ADDR 32'h20000010
-`endif
+`define UART_ADDR 32'h40600004
 `timescale 1ns/1ps
 module tb_regression;
     reg clk = 1, reset = 1;

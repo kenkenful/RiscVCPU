@@ -6,10 +6,10 @@
 #define SD_BOOT_LBA 0u
 #endif
 
-#define SPI_BASE 0x20010000u
+#define SPI_BASE 0x44a00000u
 #define SPI_REG(offset) (*(volatile uint32_t *)(SPI_BASE + (offset)))
 
-#define UART_BASE        0x20000000u
+#define UART_BASE        0x40600000u
 #define UART_TX_ADDR     (UART_BASE + 0x04u)
 #define UART_STATUS_ADDR (UART_BASE + 0x08u)
 #define UART_TX_FULL     (1u << 3)
