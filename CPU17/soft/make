@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+
+gcc=${RISCV_GCC:-/opt/riscv/bin/riscv32-unknown-elf-gcc}
+prefix=${gcc%gcc}
+libgcc=$("$gcc" -march=rv32i -mabi=ilp32 -print-libgcc-file-name)
+
+build_dir=$(mktemp -d)
+trap 'rm -rf "$build_dir"' EXIT
+sd_lba=${SD_BOOT_LBA:-0}
+ddr_app_base=0x80000000
+
+# アプリをDDRの0x80000000から実行するRAW SDカード用イメージにします。
+"$gcc" -march=rv32i -mabi=ilp32 -c start.S -o "$build_dir/start.o"
+"$gcc" -march=rv32i_zicsr -mabi=ilp32 -Os -msmall-data-limit=0 -ffreestanding -fno-builtin \
+    -ffunction-sections -fdata-sections -fstack-usage -c uart_irq.c -o "$build_dir/test.o"
+"${prefix}ld" -m elf32lriscv --no-relax --gc-sections -static \
+    --defsym=__ram_origin="$ddr_app_base" --defsym=__ram_length=0x4000 --defsym=__stack_size=1024 \
+    "$build_dir/start.o" "$build_dir/test.o" "$libgcc" -T link.ld -o "$build_dir/test.elf"
+"${prefix}objcopy" -O binary "$build_dir/test.elf" "$build_dir/test.sd.bin"
+
+# boot.cはBRAMの0x0000から実行します。
+image_bytes=$(wc -c < "$build_dir/test.sd.bin")
+"$gcc" -march=rv32i_zifencei -mabi=ilp32 -Os -msmall-data-limit=0 -ffreestanding -fno-builtin \
+    -ffunction-sections -fdata-sections -fstack-usage -DBOOT_LOAD_ADDRESS="$ddr_app_base" \
+    -DSD_BOOT_LBA="$sd_lba" -DBOOT_IMAGE_BYTES="$image_bytes" \
+    -c boot.c -o "$build_dir/boot.o"
+"${prefix}ld" -m elf32lriscv --no-relax --gc-sections -static --defsym=__ram_length=0x4000 \
+    "$build_dir/start.o" "$build_dir/boot.o" -T link.ld -o "$build_dir/boot.elf"
+"${prefix}objcopy" -O binary --gap-fill 0 --pad-to 0x4000 "$build_dir/boot.elf" "$build_dir/boot.bin"
+od -An -tx4 -w4 -v --endian=little "$build_dir/boot.bin" > "$build_dir/boot.hex"
+
+mv "$build_dir/boot.hex" "$build_dir/test.sd.bin" .
+printf 'boot.hex: BRAM initial image at 0x00000000\ntest.sd.bin: %s bytes at SD sector %s, DDR entry %s\n' \
+    "$image_bytes" "$sd_lba" "$ddr_app_base"

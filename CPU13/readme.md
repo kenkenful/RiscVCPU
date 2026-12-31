@@ -1,5 +1,7 @@
 # CPU13
 
+**概要**　5段パイプライン RV32IM＋統合メモリ、CSR、アトミック命令（AMO・LR/SC）、マシンタイマー割り込み。
+
 CPU9_2の統合メモリ、5段パイプライン、ID段の分岐・JAL/JALR判定を基準とし、
 CPU11のCSR・タイマー割り込み・AMO/LR/SCを追加した実装です。
 `riscv.sv`、`mem.sv`、`define.sv`、`top.sv`、共通の `CPU0/axi_mmio.sv` で構成します。

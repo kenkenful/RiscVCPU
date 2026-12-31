@@ -1,5 +1,7 @@
 # CPU15 — マルチサイクルCPUとmicroSDブート
 
+**概要**　マルチサイクル RV32IM＋CSR、アトミック命令（AMO・LR/SC）、マシンタイマー割り込み、microSDブート・DDR2。
+
 CPU2のマルチサイクル制御をベースに、CPU14のSDブートとDDR2アクセスを実装しました。
 リセット後は共有BRAMの`0x0000_0000`から実行します。
 `boot.c`がオンボードmicroSDからRAWバイナリを読み出し、AXI InterconnectとMIGを

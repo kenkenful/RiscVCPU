@@ -63,7 +63,7 @@ module riscv #(
     state_t state;
 
     // 命令フェッチとデータアクセスは16 KiBの同期BRAMの単一ポートを共有する。
-    localparam addr_width = 12;
+    localparam addr_width = inst_addr_width;
     // pcは処理中の命令のバイトアドレス。instructionはDECODEで保持した命令語。
     // fetch_wordはDDRから取得した命令語。aとbはそれぞれrs1とrs2から読んだ値。
     // jump_addrは分岐先、is_jumpは分岐・ジャンプが成立したことを示す。
