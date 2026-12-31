@@ -28,6 +28,10 @@ module tb_sd_ddr;
     integer image_size, blocks = 0, fetches = 0, uart_count = 0;
     string expected_uart = "BOOT: SD to DDR start\015\012BOOT: SD to DDR complete\015\012DDR OK\015\012TASK A\015\012TASK B\015\012TASK C\015\012TASK A\015\012TASK B\015\012TASK C\015\012TASK A\015\012TASK B\015\012TASK C\015\012";
     string boot_uart = "BOOT: SD to DDR start\015\012BOOT: SD to DDR complete\015\012DDR OK\015\012";
+    bit timer_tasks;
+    integer timer_irqs = 0;
+    integer timer_period = 0;
+    reg [63:0] last_irq_time;
     localparam TASK_LINE_BYTES = 8;
     localparam TASK_COUNT = 3;
     reg [31:0] task_sp [0:TASK_COUNT-1];
@@ -90,6 +94,13 @@ module tb_sd_ddr;
 
     initial begin
         integer fd;
+        timer_tasks = $test$plusargs("TIMER_TASKS");
+        if (timer_tasks) begin
+            if (!$value$plusargs("TIMER_PERIOD=%d", timer_period) || timer_period < 128)
+                $fatal(1, "Specify a test timer period of at least 128 cycles");
+            boot_uart = "BOOT: SD to DDR start\015\012BOOT: SD to DDR complete\015\012TIMER TASKS\015\012";
+            expected_uart = {boot_uart, "TASK A\015\012TASK B\015\012TASK C\015\012TASK A\015\012TASK B\015\012TASK C\015\012TASK A\015\012TASK B\015\012TASK C\015\012"};
+        end
         if ($value$plusargs("DDR_ERROR=%d", error_mode)) begin end
         fd = $fopen("test.sd.bin", "rb");
         image_size = $fread(image, fd);
@@ -136,14 +147,17 @@ module tb_sd_ddr;
             for (integer i = image_size; i < ((image_size+511)/512)*512; i = i + 1)
                 if (ddr[i/4][8*(i%4)+:8] !== 0) $fatal(1, "SD sector padding was copied");
             wait (uart_count == expected_uart.len());
-            if (blocks != (image_size+511)/512 ||
-                ddr[4096] !== 32'h1234cc78 || ddr[12288] !== 32'ha5a55a5a)
-                $fatal(1, "DDR data test or DDR instruction fetch missing");
+            if (blocks != (image_size+511)/512)
+                $fatal(1, "Wrong number of SD sectors");
+            if (!timer_tasks && (ddr[4096] !== 32'h1234cc78 || ddr[12288] !== 32'ha5a55a5a))
+                $fatal(1, "DDR data test missing");
+            if (timer_tasks && timer_irqs != 8)
+                $fatal(1, "Expected eight timer interrupts, got %0d", timer_irqs);
 
             if (cpu_fetches <= fetches)
                 $fatal(1, "Expected DDR instruction fetches to hit in cache");
-            $display("PASS: SD boot, DDR execution and three rounds of task switching (DDR fetches: %0d AXI, %0d CPU)",
-                     fetches, cpu_fetches);
+            $display("PASS: SD boot and three rounds of task switching (timer IRQs: %0d, DDR fetches: %0d AXI, %0d CPU)",
+                     timer_irqs, fetches, cpu_fetches);
             $finish;
         end
         wait (ddr_fault);
@@ -164,6 +178,14 @@ module tb_sd_ddr;
 
     always @(posedge clk) begin
         cycle <= cycle + 1;
+        if (dut.riscv_0.interrupt_take) begin
+            if (timer_tasks && timer_irqs != 0 &&
+                (dut.riscv_0.mtime - last_irq_time < timer_period - 128 ||
+                 dut.riscv_0.mtime - last_irq_time > timer_period + 128))
+                $fatal(1, "Timer interrupt outside the expected period");
+            last_irq_time <= dut.riscv_0.mtime;
+            timer_irqs <= timer_irqs + 1;
+        end
         if (ddr_fetch && dut.mmio_ready) cpu_fetches <= cpu_fetches + 1;
         if (!ddr_ready && (m_axi_arvalid || m_axi_awvalid || m_axi_wvalid))
             $fatal(1, "AXI request before DDR calibration");
@@ -203,6 +225,8 @@ module tb_sd_ddr;
                             integer line, task_index;
                             line = (uart_count - boot_uart.len()) / TASK_LINE_BYTES;
                             task_index = line % TASK_COUNT;
+                            if (timer_tasks && timer_irqs != line)
+                                $fatal(1, "Task changed outside the timer schedule");
                             if (line < TASK_COUNT) begin
                                 if (dut.riscv_0.regfile[2][3:0] !== 0 ||
                                     dut.riscv_0.regfile[2] < 32'h20020000 ||

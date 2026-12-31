@@ -1,6 +1,6 @@
-# vivado -mode batch -source CPU16/vivado/build.tcl -tclargs <Digilent board_files> <new project dir> ?100t|50t?
-if {$argc < 2 || $argc > 3} {
-    error "Usage: build.tcl <Digilent board_files> <new project dir> ?100t|50t?"
+# vivado -mode batch -source CPU16/vivado/build.tcl -tclargs <Digilent board_files> <new project dir> ?100t|50t? ?boot.hex?
+if {$argc < 2 || $argc > 4} {
+    error "Usage: build.tcl <Digilent board_files> <new project dir> ?100t|50t? ?boot.hex?"
 }
 set board_repo [file normalize [lindex $argv 0]]
 set build_dir [file normalize [lindex $argv 1]]
@@ -12,13 +12,18 @@ set root [file normalize [file join [file dirname [info script]] ../..]]
 set_param board.repoPaths [list $board_repo]
 set board [lindex [get_board_parts -latest_file_version digilentinc.com:nexys-a7-$model:part0:*] 0]
 if {$board eq ""} { error "Nexys A7-$model board files not found in $board_repo" }
-if {![file exists $root/CPU16/soft/boot.hex]} { error "Run CPU16/soft/make first" }
+set boot_file [lindex $argv 3]
+if {$boot_file eq ""} { set boot_file $root/CPU16/soft/boot.hex }
+set boot_file [file normalize $boot_file]
+if {![file exists $boot_file] || [file tail $boot_file] ne "boot.hex"} {
+    error "Specify a generated boot.hex from CPU16/soft or CPU16/soft2"
+}
 
 create_project cpu16 $build_dir -part xc7a${model}csg324-1
 set_property board_part $board [current_project]
 add_files -norecurse [list $root/CPU16/vivado/cpu16_bd.v $root/CPU16/top.v \
     $root/CPU16/mem.sv $root/CPU16/riscv.sv $root/CPU16/define.sv \
-    $root/CPU16/axi_mmio.sv $root/CPU16/ddr_cache.sv $root/CPU16/mdiv.sv $root/CPU16/soft/boot.hex]
+    $root/CPU16/axi_mmio.sv $root/CPU16/ddr_cache.sv $root/CPU16/mdiv.sv $boot_file]
 set_property file_type {Memory Initialization Files} [get_files */boot.hex]
 add_files -fileset constrs_1 -norecurse $root/CPU16/vivado/nexys_a7.xdc
 set_property PROCESSING_ORDER LATE [get_files */nexys_a7.xdc]
