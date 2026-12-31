@@ -15,10 +15,6 @@ localparam DATA_WORD_END = INST_WORD_COUNT;
 localparam [31:0] DATA_BYTE_START = DATA_WORD_START * (data_width / 8);
 localparam [31:0] DATA_BYTE_END = DATA_WORD_END * (data_width / 8);
 
-// AXI Interconnectに割り当てるDDR2の128 MiB領域です。
-localparam [31:0] DDR_BASE = 32'h8000_0000;
-localparam [31:0] DDR_END  = 32'h8800_0000;
-
 // CPU mode
 parameter USER_MODE       = 2'b00;
 parameter HYPERVISOR_MODE = 2'b01;
@@ -51,6 +47,10 @@ parameter NOT_DEFINED                = 16;
 
 
 // memory mapped
+// AXI Interconnectに割り当てるDDR2の128 MiB領域です。
+localparam [31:0] DDR_BASE = 32'h8000_0000;
+localparam [31:0] DDR_END  = 32'h8800_0000;
+
 localparam [31:0] UART_MMIO_BASE = 32'h4060_0000;
 localparam [31:0] SPI_MMIO_BASE = 32'h44a0_0000;
 localparam [31:0] AXI_MMIO_MASK = 32'hffff_0000;
