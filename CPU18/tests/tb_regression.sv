@@ -305,6 +305,19 @@ module tb_regression;
               dut.riscv_0.regfile[4] === 32'h89abcde0 &&
               dut.riscv_0.regfile[5] === 32'h89abcde3 &&
               dut.riscv_0.regfile[6] === 32'h89abcde2,"mscratch reset and read modify write");
+        setup(32'h301011f3,32'hffffffff,0); // csrrw x3,misa,x0
+        `IMEM[1] = 32'h30109273; // csrrw x4,misa,x1
+        `IMEM[2] = 32'h301022f3; // csrrs x5,misa,x0
+        `IMEM[3] = 32'h00100073;
+        run_to_trap(3,12);
+        check(dut.riscv_0.regfile[3] === 32'h40101101 &&
+              dut.riscv_0.regfile[4] === 32'h40101101 &&
+              dut.riscv_0.regfile[5] === 32'h40101101,"misa reports fixed RV32IMA and U-mode");
+        setup(32'h30200073,0,0); // mret to U-mode
+        dut.riscv_0.csr_reg.mepc = 4;
+        `IMEM[1] = 32'h301021f3; // csrrs x3,misa,x0
+        run_to_trap(2,4);
+
         alu(32'hf14021f3,0,0,0); // csrrs x3,mhartid,x0
         fault_test(32'hf14011f3,0,0,2); // csrrw x3,mhartid,x0
         fault_test(32'hf140a1f3,0,0,2); // csrrs x3,mhartid,x1, even if x1 holds zero
@@ -317,6 +330,13 @@ module tb_regression;
         `IMEM[1] = 32'h340091f3;
         run_to_trap(2,4);
         check(dut.riscv_0.csr_reg.mscratch === 0,"U-mode cannot write mscratch");
+
+        setup(32'h10500073,0,0); // wfi
+        `IMEM[1] = 32'h00700213; // addi x4,x0,7
+        `IMEM[2] = 32'h00100073;
+        run_to_trap(3,8);
+        check(dut.riscv_0.regfile[3] === 32'hdeadbeef &&
+              dut.riscv_0.regfile[4] === 7,"WFI is a NOP and executes the next instruction");
 
         setup(32'h30200073,`DATA_BASE,5); // MRET
         dut.riscv_0.csr_reg.mepc = 12;
@@ -334,6 +354,67 @@ module tb_regression;
         dut.riscv_0.mtimecmp = 123;
         run_to_trap(3,4);
         check(dut.riscv_0.regfile[3] === 123,"timer MMIO load");
+        setup(i_inst(0,2,7'h03),32'h20000000,0); // lw x3,0(x1)
+        run_to_trap(3,4);
+        check(dut.riscv_0.regfile[3] === 0,"CLINT MSIP resets to zero");
+        fault_test(s_inst(0,0),32'h20000000,1,7); // MSIP does not accept byte stores.
+        setup(32'h30200073,32'h20000000,0); // mret to U-mode
+        dut.riscv_0.csr_reg.mepc = 4;
+        `IMEM[1] = i_inst(0,2,7'h03);
+        run_to_trap(5,4);
+
+        for (integer vect=0;vect<2;vect=vect+1) begin
+            integer handler_word, cycles;
+            // Set MSIP with MIE cleared, then read and attempt to clear mip via CSR.
+            setup(s_inst(0,2),32'h20000000,32'hffffffff);
+            dut.riscv_0.mtimecmp = '1;
+            dut.riscv_0.csr_reg.mtvec = vect ? 32'h81 : 32'h80;
+            `IMEM[1] = i_inst(0,2,7'h03); // lw x3,0(x1)
+            `IMEM[2] = 32'h34401273; // csrrw x4,mip,x0
+            `IMEM[3] = 32'h344022f3; // csrrs x5,mip,x0
+            `IMEM[4] = 32'h30446073; // csrsi mie,8
+            `IMEM[5] = 32'h30046073; // csrsi mstatus,8
+            `IMEM[6] = i_inst(0,2,7'h03); // Read MSIP after returning.
+            `IMEM[7] = 32'h00100073;
+            handler_word = vect ? 35 : 32;
+            `IMEM[handler_word] = 32'h34402373; // csrrs x6,mip,x0
+            `IMEM[handler_word+1] = 32'h0000a023; // sw x0,0(x1)
+            `IMEM[handler_word+2] = 32'h30200073; // mret
+            cycles=0;
+            while (!dut.riscv_0.csr_reg.mcause.interrupt && cycles<80) begin tick(); cycles=cycles+1; end
+            check(dut.riscv_0.csr_reg.mcause === 32'h80000003 &&
+                  dut.riscv_0.csr_reg.mepc === 24 &&
+                  dut.riscv_0.pc === (vect ? 32'h8c : 32'h80) &&
+                  dut.riscv_0.regfile[3] === 1 &&
+                  dut.riscv_0.regfile[4] === 8 &&
+                  dut.riscv_0.regfile[5] === 8,"MSIP bit mask, CSR access and trap entry");
+            run_to_trap(3,28);
+            check(dut.riscv_0.regfile[6] === 8 &&
+                  dut.riscv_0.regfile[3] === 0 && !dut.riscv_0.msip,
+                  "MSIP stays pending in the handler until MMIO clear");
+        end
+
+        // Vectored handlers record the order when all three sources are pending.
+        setup(s_inst(0,2),32'h20000000,1);
+        dut.riscv_0.uart_pending = 1;
+        dut.riscv_0.csr_reg.mtvec = 32'h81;
+        dut.riscv_0.csr_reg.mie = 32'h888;
+        `IMEM[1] = 32'h30046073; // csrsi mstatus,8
+        `IMEM[2] = 32'h00100073;
+        `IMEM[43] = 32'h34202373; // MEI: csrrs x6,mcause,x0
+        `IMEM[44] = 32'h30200073; // mret
+        `IMEM[35] = 32'h342023f3; // MSI: csrrs x7,mcause,x0
+        `IMEM[36] = 32'h00030493; // addi x9,x6,0
+        `IMEM[37] = 32'h0000a023; // sw x0,0(x1)
+        `IMEM[38] = 32'h30200073; // mret
+        `IMEM[39] = 32'h34202473; // MTI: csrrs x8,mcause,x0
+        `IMEM[40] = 32'h30401073; // csrw mie,x0
+        `IMEM[41] = 32'h30200073; // mret
+        run_to_trap(3,8);
+        check(dut.riscv_0.regfile[9] === 32'h8000000b &&
+              dut.riscv_0.regfile[7] === 32'h80000003 &&
+              dut.riscv_0.regfile[8] === 32'h80000007,"external IRQ precedes software IRQ, then timer IRQ");
+
         for (integer vect=0;vect<2;vect=vect+1) begin
             integer cycles;
             setup(32'h00700193,`DATA_BASE,5); // addi x3,x0,7

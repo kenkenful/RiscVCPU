@@ -167,6 +167,7 @@ module riscv #(
     wire i_remu   = (opcode == 7'b0110011) & (funct3 == 3'b111) & (funct7 == 7'b0000001);
 
     wire i_mret = inst == 32'h30200073;
+    wire i_wfi = inst == WFI_INSTRUCTION;
     wire i_csr = i_csrrw || i_csrrs || i_csrrc || i_csrrwi || i_csrrsi || i_csrrci;
     wire [11:0] csr = imm;
     // CSRRS/CSRRCはrs1またはuimmが0なら読み取りのみ。
@@ -198,6 +199,7 @@ module riscv #(
     // timer_pendingは比較結果、timer_irqは現在のモードと割り込み許可を加味した要求。
     csr_reg_t csr_reg;
     reg [1:0] curr_cpu_mode;
+    reg msip;
     reg [63:0] mtime, mtimecmp;
     wire timer_pending = mtime >= mtimecmp;
     reg uart_irq_q, uart_pending;
@@ -205,8 +207,10 @@ module riscv #(
     wire interrupts_enabled = curr_cpu_mode != MACHINE_MODE || csr_reg.mstatus.mie;
     wire timer_irq = timer_pending && csr_reg.mie.mtie && interrupts_enabled;
     wire external_irq = uart_pending && csr_reg.mie.meie && interrupts_enabled;
-    wire irq_pending = external_irq || timer_irq;
-    wire [3:0] interrupt_code = external_irq ? MACHINE_EXTERNAL_INTERRUPT : 4'(MACHINE_TIMER_INTERRUPT);
+    wire software_irq = msip && csr_reg.mie.msie && interrupts_enabled;
+    wire irq_pending = external_irq || software_irq || timer_irq;
+    wire [3:0] interrupt_code = external_irq ? MACHINE_EXTERNAL_INTERRUPT :
+                                software_irq ? MACHINE_SOFTWARE_INTERRUPT : 4'(MACHINE_TIMER_INTERRUPT);
 
     reg    [31:0] regfile [1:31];                  //  regfile[0] is zero register.
 
@@ -258,16 +262,17 @@ module riscv #(
     // mmio_read_wordはMEMORYで保持するAXI応答データ、または内部タイマーの読み出し値。
     // saved_write_backはrdへの書き戻し要否。
     // saved_busはDDRや外部UART/SPIへAXI要求を出すデータアクセスを示す。
-    // saved_uartは直接UART、saved_timerは内部タイマーを選ぶ。DDRの命令フェッチはfetch_ddrで判定する。
+    // saved_uartは直接UART、saved_clintはCLINTを選ぶ。DDRの命令フェッチはfetch_ddrで判定する。
     reg [31:0] saved_next_pc, result, saved_store_data, mmio_read_word;
     reg [3:0] saved_wmem;
     reg [4:0] saved_rmem;
-    reg saved_write_back, saved_bus, saved_uart, saved_timer;
+    reg saved_write_back, saved_bus, saved_uart, saved_clint;
 
-    // timer_accessは内部タイマーのレジスタアドレス、external_mmioは外部UART/SPIの範囲を示す。
+    // clint_accessはCLINTのレジスタアドレス、external_mmioは外部UART/SPIの範囲を示す。
     // memory_activeはデータアクセス中、fetch_ddrはDDRからの命令フェッチ中を示す。
     // AMOの書き込みでは演算後の値と全4バイトの書き込みマスクを使う。
-    wire timer_access = alu_out == CLINT_MTIME_ADDR || alu_out == CLINT_MTIME_ADDR + 4 ||
+    wire clint_access = alu_out == CLINT_MSIP_ADDR ||
+                        alu_out == CLINT_MTIME_ADDR || alu_out == CLINT_MTIME_ADDR + 4 ||
                         alu_out == CLINT_MTIMECMP_ADDR || alu_out == CLINT_MTIMECMP_ADDR + 4;
     wire external_mmio = AXI_MMIO &&
         ((alu_out & AXI_MMIO_MASK) == UART_MMIO_BASE ||
@@ -599,6 +604,7 @@ module riscv #(
                 if (i_sc && !sc_ok && !fault) alu_out = 1;
             end
             i_fence, i_fencei: begin end
+            i_wfi: begin end // 停止せず、次の命令へ進む。
             i_ecall: begin
                 fault = 1;
                 fault_cause = curr_cpu_mode == MACHINE_MODE ? 4'd11 : 4'd8;
@@ -612,7 +618,7 @@ module riscv #(
                 ((i_lw || i_sw) && alu_out[1:0] != 0)) begin
                 fault = 1;
                 fault_cause = is_store ? 4'd6 : 4'd4;
-            end else if (timer_access ? (curr_cpu_mode != MACHINE_MODE || !(i_lw || i_sw)) :
+            end else if (clint_access ? (curr_cpu_mode != MACHINE_MODE || !(i_lw || i_sw)) :
                          (alu_out[31:addr_width+2] != 0 && !external_mmio && !in_ddr(alu_out))) begin
                 fault = 1;
                 fault_cause = is_store ? 4'd7 : 4'd5;
@@ -628,7 +634,7 @@ module riscv #(
 
     function automatic csr_supported(input [11:0] addr);
         case (addr)
-            MSTATUS_ADDR, MIE_ADDR, MTVEC_ADDR, MSCRATCH_ADDR, MEPC_ADDR,
+            MSTATUS_ADDR, MISA_ADDR, MIE_ADDR, MTVEC_ADDR, MSCRATCH_ADDR, MEPC_ADDR,
                 MCAUSE_ADDR, MTVAL_ADDR, MIP_ADDR, MHART_ADDR,
                 PMPCFG0, PMPCFG1, PMPCFG2, PMPCFG3, PMPADDR0, PMPADDR1, PMPADDR2, PMPADDR3,
                 PMPADDR4, PMPADDR5, PMPADDR6, PMPADDR7, PMPADDR8, PMPADDR9, PMPADDR10, PMPADDR11,
@@ -639,7 +645,7 @@ module riscv #(
     endfunction
 
     // AXIとタイマーはMEMORYで応答データを保持する。BRAMは同期読み出し出力を使う。
-    wire [31:0] read_word = (saved_bus || saved_timer) ? mmio_read_word : ram_read;
+    wire [31:0] read_word = (saved_bus || saved_clint) ? mmio_read_word : ram_read;
     // load_dataはバイト選択・符号拡張を終えた、rdに書き戻す32ビット値。
     reg [31:0] load_data;
 
@@ -686,7 +692,7 @@ module riscv #(
 
     // local_memoryはデータアクセス先がBRAMであることを示す。
     // ram_rdとram_wrはBRAMへの読み出し・書き込み許可。
-    wire local_memory = memory_active && !saved_bus && !saved_timer && !saved_uart;
+    wire local_memory = memory_active && !saved_bus && !saved_clint && !saved_uart;
     wire ram_rd = (active && state == FETCH && !irq_pending && fetch_bram && pc[1:0] == 0) ||
                   (local_memory && state == MEMORY && |saved_rmem);
     wire ram_wr = local_memory && |memory_wstrb;
@@ -740,6 +746,7 @@ module riscv #(
     always_comb begin
         case (csr)
             MSTATUS_ADDR: csr_old = csr_reg.mstatus;
+            MISA_ADDR:    csr_old = MISA_VALUE;
             MIE_ADDR:     csr_old = csr_reg.mie;
             MTVEC_ADDR:   csr_old = csr_reg.mtvec;
             MSCRATCH_ADDR: csr_old = csr_reg.mscratch;
@@ -747,7 +754,7 @@ module riscv #(
             MEPC_ADDR:    csr_old = csr_reg.mepc;
             MCAUSE_ADDR:  csr_old = csr_reg.mcause;
             MTVAL_ADDR:   csr_old = csr_reg.mtval;
-            MIP_ADDR:     csr_old = {20'b0, uart_pending, 3'b0, timer_pending, 7'b0};
+            MIP_ADDR:     csr_old = {20'b0, uart_pending, 3'b0, timer_pending, 3'b0, msip, 3'b0};
             default:      csr_old = 0;
         endcase
         case (funct3[1:0])
@@ -783,6 +790,7 @@ module riscv #(
                     (csr_new[12:11] == MACHINE_MODE ? MACHINE_MODE : USER_MODE),
                     3'b0, csr_new[7], 3'b0, csr_new[3], 3'b0};
                 MIE_ADDR:    csr_reg.mie <= csr_new & MACHINE_INTERRUPT_ENABLE_MASK;
+                MISA_ADDR:   begin end // WARL。サポートするISAとXLENは固定。
                 MTVEC_ADDR:  csr_reg.mtvec <= {csr_new[31:2], 1'b0, (csr_new[1:0] == 1)};
                 MSCRATCH_ADDR: csr_reg.mscratch <= csr_new;
                 MEPC_ADDR:   csr_reg.mepc <= csr_new & 32'hfffffffc;
@@ -793,25 +801,29 @@ module riscv #(
         end
     end
 
-    // RV32から64ビットタイマーを扱えるよう、アドレスに応じて上下32ビットを選ぶ。
-    reg [31:0] timer_read_word;
+    // CLINTの各レジスタはRV32のワードアクセスで扱う。
+    reg [31:0] clint_read_word;
     always_comb begin
         case (result)
-            CLINT_MTIME_ADDR:       timer_read_word = mtime[31:0];
-            CLINT_MTIME_ADDR + 4:   timer_read_word = mtime[63:32];
-            CLINT_MTIMECMP_ADDR:    timer_read_word = mtimecmp[31:0];
-            default:          timer_read_word = mtimecmp[63:32];
+            CLINT_MSIP_ADDR:        clint_read_word = {31'b0, msip};
+            CLINT_MTIME_ADDR:       clint_read_word = mtime[31:0];
+            CLINT_MTIME_ADDR + 4:   clint_read_word = mtime[63:32];
+            CLINT_MTIMECMP_ADDR:    clint_read_word = mtimecmp[31:0];
+            CLINT_MTIMECMP_ADDR + 4: clint_read_word = mtimecmp[63:32];
+            default:                clint_read_word = 0;
         endcase
     end
 
     always_ff @(posedge clk) begin
         if (reset) begin
+            msip <= 0;
             mtime <= 0;
             mtimecmp <= 0;
         end else if (active) begin
             mtime <= mtime + 1;
-            if (memory_done && saved_timer && |saved_wmem) begin
+            if (memory_done && saved_clint && |saved_wmem) begin
                 case (result)
+                    CLINT_MSIP_ADDR:        msip <= saved_store_data[0];
                     CLINT_MTIME_ADDR:       mtime <= {mtime[63:32], saved_store_data};
                     CLINT_MTIME_ADDR + 4:   mtime <= {saved_store_data, mtime[31:0]};
                     CLINT_MTIMECMP_ADDR:    mtimecmp[31:0] <= saved_store_data;
@@ -856,8 +868,8 @@ module riscv #(
                         saved_wmem <= wmem;
                         saved_rmem <= rmem;
                         saved_write_back <= is_write_back;
-                        saved_bus <= in_ddr(alu_out) || (external_mmio && !timer_access);
-                        saved_timer <= timer_access && !atomic_op;
+                        saved_bus <= in_ddr(alu_out) || (external_mmio && !clint_access);
+                        saved_clint <= clint_access && !atomic_op;
                         saved_uart <= legacy_uart;
                         if (i_sc || is_store || legacy_uart || amo) reservation_valid <= 0;
                         state <= (is_load || is_store || legacy_uart) ? MEMORY : WRITEBACK;
@@ -866,7 +878,7 @@ module riscv #(
                         // AXIロードの応答をここで取り込み、次のWRITEBACKでrdに反映する。
                         // 通常のストアは書き戻しがないので、このクロック端でPCを進める。
                         if (saved_bus) mmio_read_word <= mmio_rdata;
-                        else if (saved_timer) mmio_read_word <= timer_read_word;
+                        else if (saved_clint) mmio_read_word <= clint_read_word;
                         if (amo) state <= AMO_WRITE;
                         else if (saved_write_back) state <= WRITEBACK;
                         else begin

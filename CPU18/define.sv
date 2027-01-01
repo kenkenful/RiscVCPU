@@ -26,8 +26,9 @@ parameter DIRECT_MODE = 0;
 
 // INTERRUPT_CODE
 parameter MACHINE_TIMER_INTERRUPT    = 7;
+localparam [3:0] MACHINE_SOFTWARE_INTERRUPT = 4'd3;
 localparam [3:0] MACHINE_EXTERNAL_INTERRUPT = 4'd11;
-localparam [31:0] MACHINE_INTERRUPT_ENABLE_MASK = 32'h0000_0880;
+localparam [31:0] MACHINE_INTERRUPT_ENABLE_MASK = 32'h0000_0888;
 
 
 // Exception Code
@@ -47,6 +48,7 @@ parameter LOAD_PAGE_FAULT            = 13;
 parameter STORE_AMO_PAGE_FAULT       = 15;
 parameter NOT_DEFINED                = 16;
 
+localparam [31:0] WFI_INSTRUCTION = 32'h1050_0073;
 
 // memory mapped
 // AXI Interconnectに割り当てるDDR2の128 MiB領域です。
@@ -60,14 +62,17 @@ parameter UART_TX_ADDR      = UART_MMIO_BASE + 32'h4;
 parameter MTIME_ADDR        = 32'h20000020;
 parameter MTIMECMP_ADDR     = 32'h20000040;
 
-// CPU17のマシンタイマーはCLINTのオフセットを使う。
+// 単一hart用CLINTのレジスタ配置。
 localparam [31:0] CLINT_BASE = 32'h2000_0000;
+localparam [31:0] CLINT_MSIP_ADDR = CLINT_BASE;
 localparam [31:0] CLINT_MTIME_ADDR = CLINT_BASE + 32'hbff8;
 localparam [31:0] CLINT_MTIMECMP_ADDR = CLINT_BASE + 32'h4000;
 
 // csr register
 parameter MSTATUS_ADDR   = 12'h300;
 parameter MISA_ADDR      = 12'h301;
+// MXL=1（RV32）、拡張ビットはU・M・I・A。
+localparam [31:0] MISA_VALUE = 32'h4010_1101;
 parameter MIE_ADDR       = 12'h304;
 parameter MTVEC_ADDR     = 12'h305;
 parameter MSCRATCH_ADDR  = 12'h340;
