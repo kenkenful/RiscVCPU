@@ -1,0 +1,88 @@
+/dts-v1/;
+
+/ {
+    model = "CPU18 on Digilent Nexys A7";
+    compatible = "ttt,cpu18";
+    #address-cells = <1>;
+    #size-cells = <1>;
+
+    aliases {
+        serial0 = &uart0;
+    };
+
+    chosen {
+        stdout-path = "serial0:115200n8";
+        bootargs = "earlycon=uartlite,mmio,0x40600000 console=ttyUL0,115200n8";
+    };
+
+    memory@80000000 {
+        device_type = "memory";
+        reg = <0x80000000 0x08000000>;
+    };
+
+    cpus {
+        #address-cells = <1>;
+        #size-cells = <0>;
+        timebase-frequency = <50000000>;
+
+        cpu@0 {
+            device_type = "cpu";
+            compatible = "riscv";
+            reg = <0>;
+            riscv,isa = "rv32ima_zicsr_zifencei";
+            riscv,isa-base = "rv32i";
+            riscv,isa-extensions = "i", "m", "a", "zicsr", "zifencei";
+            mmu-type = "riscv,none";
+            clock-frequency = <50000000>;
+
+            cpu_intc: interrupt-controller {
+                compatible = "riscv,cpu-intc";
+                interrupt-controller;
+                #address-cells = <0>;
+                #interrupt-cells = <1>;
+            };
+        };
+    };
+
+    cpu_clk: clock-50000000 {
+        compatible = "fixed-clock";
+        #clock-cells = <0>;
+        clock-frequency = <50000000>;
+    };
+
+    soc {
+        compatible = "simple-bus";
+        #address-cells = <1>;
+        #size-cells = <1>;
+        ranges;
+
+        clint@20000000 {
+            compatible = "sifive,clint0";
+            reg = <0x20000000 0x00010000>;
+            interrupts-extended = <&cpu_intc 3>, <&cpu_intc 7>;
+        };
+
+        plic: interrupt-controller@c000000 {
+            compatible = "sifive,plic-1.0.0";
+            reg = <0x0c000000 0x00400000>;
+            interrupt-controller;
+            #address-cells = <0>;
+            #interrupt-cells = <1>;
+            riscv,ndev = <1>;
+            interrupts-extended = <&cpu_intc 11>;
+        };
+
+        uart0: serial@40600000 {
+            compatible = "xlnx,xps-uartlite-1.00.a";
+            reg = <0x40600000 0x00010000>;
+            interrupt-parent = <&plic>;
+            interrupts = <1>;
+            clocks = <&cpu_clk>;
+            clock-names = "s_axi_aclk";
+            current-speed = <115200>;
+            port-number = <0>;
+            xlnx,data-bits = <8>;
+            xlnx,use-parity = <0>;
+        };
+    };
+};

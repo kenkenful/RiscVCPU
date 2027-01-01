@@ -8,7 +8,9 @@ module riscv #(
 )(
       clk,
       reset,
-      uart_irq,
+      external_irq_pending,
+      timer_pending,
+      software_pending,
       uart_en,
       uart_tx_data,
       ddr_fault,
@@ -16,6 +18,8 @@ module riscv #(
       mmio_valid,
       mmio_write,
       mmio_addr,
+      mmio_plic,
+      mmio_clint,
       mmio_wdata,
       mmio_wstrb,
       mmio_ready,
@@ -30,7 +34,8 @@ module riscv #(
 
     input wire clk;             // CPUクロック
     input wire reset;           // High有効の同期リセット
-    input wire uart_irq;        // AXI UART Liteと同じクロックの割り込み入力
+    input wire external_irq_pending; // PLICからのレベル信号
+    input wire timer_pending, software_pending; // CLINTからのレベル信号
     // 直接UART用の送信パルスと送信バイト。AXI UARTへの要求はmmio_*を使う。
     output reg uart_en;
     output reg [7:0] uart_tx_data;
@@ -43,6 +48,7 @@ module riscv #(
     // readyはAXI応答の到着を示す。正常な読み出しではrdataが有効で、異常時はerrorも立つ。
     output wire mmio_valid, mmio_write;
     output wire [31:0] mmio_addr, mmio_wdata;
+    output wire mmio_plic, mmio_clint;
     output wire [3:0] mmio_wstrb;
     input wire mmio_ready, mmio_error;
     input wire [31:0] mmio_rdata;
@@ -195,19 +201,13 @@ module riscv #(
     wire sc_ok = reservation_valid && reservation_reg == a;
 
     // csr_regはマシンモード用CSRの集合。curr_cpu_modeは現在の特権モード。
-    // mtimeは64ビットの時刻カウンタ、mtimecmpは割り込みを保留にするしきい値。
-    // timer_pendingは比較結果、timer_irqは現在のモードと割り込み許可を加味した要求。
+    // CLINT・PLICからの保留信号に現在のモードと割り込み許可を加味する。
     csr_reg_t csr_reg;
     reg [1:0] curr_cpu_mode;
-    reg msip;
-    reg [63:0] mtime, mtimecmp;
-    wire timer_pending = mtime >= mtimecmp;
-    reg uart_irq_q, uart_pending;
-    wire uart_irq_edge = uart_irq && !uart_irq_q;
     wire interrupts_enabled = curr_cpu_mode != MACHINE_MODE || csr_reg.mstatus.mie;
     wire timer_irq = timer_pending && csr_reg.mie.mtie && interrupts_enabled;
-    wire external_irq = uart_pending && csr_reg.mie.meie && interrupts_enabled;
-    wire software_irq = msip && csr_reg.mie.msie && interrupts_enabled;
+    wire external_irq = external_irq_pending && csr_reg.mie.meie && interrupts_enabled;
+    wire software_irq = software_pending && csr_reg.mie.msie && interrupts_enabled;
     wire irq_pending = external_irq || software_irq || timer_irq;
     wire [3:0] interrupt_code = external_irq ? MACHINE_EXTERNAL_INTERRUPT :
                                 software_irq ? MACHINE_SOFTWARE_INTERRUPT : 4'(MACHINE_TIMER_INTERRUPT);
@@ -259,9 +259,9 @@ module riscv #(
     // EXECUTEの終端で保持する値。MEMORYやWRITEBACKで同じ命令の情報を使い続ける。
     // saved_next_pcは命令完了後のPC。resultは保持したalu_out。
     // saved_store_data/saved_wmem/saved_rmemは保持したメモリアクセス情報。
-    // mmio_read_wordはMEMORYで保持するAXI応答データ、または内部タイマーの読み出し値。
+    // mmio_read_wordはMEMORYで保持する共有バスの読み出し応答。
     // saved_write_backはrdへの書き戻し要否。
-    // saved_busはDDRや外部UART/SPIへAXI要求を出すデータアクセスを示す。
+    // saved_busはCLINT・PLIC・DDR・外部UART/SPIへのデータアクセスを示す。
     // saved_uartは直接UART、saved_clintはCLINTを選ぶ。DDRの命令フェッチはfetch_ddrで判定する。
     reg [31:0] saved_next_pc, result, saved_store_data, mmio_read_word;
     reg [3:0] saved_wmem;
@@ -277,6 +277,7 @@ module riscv #(
     wire external_mmio = AXI_MMIO &&
         ((alu_out & AXI_MMIO_MASK) == UART_MMIO_BASE ||
          (alu_out & AXI_MMIO_MASK) == SPI_MMIO_BASE);
+    wire plic_access = alu_out >= PLIC_BASE && alu_out < PLIC_END;
     wire memory_active = active && (state == MEMORY || state == AMO_WRITE);
     wire fetch_ddr = active && state == FETCH_DDR;
     wire [3:0] memory_wstrb = state == AMO_WRITE ? 4'b1111 : saved_wmem;
@@ -284,6 +285,8 @@ module riscv #(
     reg [31:0] csr_old, csr_new;
     wire [31:0] memory_wdata = state == AMO_WRITE ? atomic_store_data : saved_store_data;
     assign mmio_valid = fetch_ddr || (memory_active && saved_bus);
+    assign mmio_plic = mmio_addr >= PLIC_BASE && mmio_addr < PLIC_END;
+    assign mmio_clint = memory_active && saved_clint;
     assign mmio_write = !fetch_ddr && |memory_wstrb;
     assign mmio_addr = fetch_ddr ? pc : {result[31:2], 2'b00};
     assign mmio_wdata = memory_wdata;
@@ -618,7 +621,7 @@ module riscv #(
                 ((i_lw || i_sw) && alu_out[1:0] != 0)) begin
                 fault = 1;
                 fault_cause = is_store ? 4'd6 : 4'd4;
-            end else if (clint_access ? (curr_cpu_mode != MACHINE_MODE || !(i_lw || i_sw)) :
+            end else if ((clint_access || plic_access) ? (curr_cpu_mode != MACHINE_MODE || !(i_lw || i_sw)) :
                          (alu_out[31:addr_width+2] != 0 && !external_mmio && !in_ddr(alu_out))) begin
                 fault = 1;
                 fault_cause = is_store ? 4'd7 : 4'd5;
@@ -635,7 +638,8 @@ module riscv #(
     function automatic csr_supported(input [11:0] addr);
         case (addr)
             MSTATUS_ADDR, MISA_ADDR, MIE_ADDR, MTVEC_ADDR, MSCRATCH_ADDR, MEPC_ADDR,
-                MCAUSE_ADDR, MTVAL_ADDR, MIP_ADDR, MHART_ADDR,
+                MCAUSE_ADDR, MTVAL_ADDR, MIP_ADDR, MVENDORID_ADDR, MARCHID_ADDR,
+                MIMPID_ADDR, MHART_ADDR,
                 PMPCFG0, PMPCFG1, PMPCFG2, PMPCFG3, PMPADDR0, PMPADDR1, PMPADDR2, PMPADDR3,
                 PMPADDR4, PMPADDR5, PMPADDR6, PMPADDR7, PMPADDR8, PMPADDR9, PMPADDR10, PMPADDR11,
                 PMPADDR12, PMPADDR13, PMPADDR14, PMPADDR15:
@@ -645,7 +649,7 @@ module riscv #(
     endfunction
 
     // AXIとタイマーはMEMORYで応答データを保持する。BRAMは同期読み出し出力を使う。
-    wire [31:0] read_word = (saved_bus || saved_clint) ? mmio_read_word : ram_read;
+    wire [31:0] read_word = saved_bus ? mmio_read_word : ram_read;
     // load_dataはバイト選択・符号拡張を終えた、rdに書き戻す32ビット値。
     reg [31:0] load_data;
 
@@ -692,7 +696,7 @@ module riscv #(
 
     // local_memoryはデータアクセス先がBRAMであることを示す。
     // ram_rdとram_wrはBRAMへの読み出し・書き込み許可。
-    wire local_memory = memory_active && !saved_bus && !saved_clint && !saved_uart;
+    wire local_memory = memory_active && !saved_bus && !saved_uart;
     wire ram_rd = (active && state == FETCH && !irq_pending && fetch_bram && pc[1:0] == 0) ||
                   (local_memory && state == MEMORY && |saved_rmem);
     wire ram_wr = local_memory && |memory_wstrb;
@@ -726,20 +730,6 @@ module riscv #(
     wire interrupt_take = active && state == FETCH && irq_pending;
     wire [31:0] trap_vector = {csr_reg.mtvec.base_addr, 2'b00}; // trap_vector は、例外・割り込みのジャンプ先を求めるためのベースアドレス。CPU17では mtvec のベース部分に下位2ビットの 00 を付けて作る。
 
-    // UARTの立ち上がりを保持し、外部割り込みを受理したときに消去する。
-    always_ff @(posedge clk) begin
-        if (reset) begin
-            uart_irq_q <= 0;
-            uart_pending <= 0;
-        end else begin
-            uart_irq_q <= uart_irq;
-            if (uart_irq_edge)
-                uart_pending <= 1;
-            else if (interrupt_take && external_irq)
-                uart_pending <= 0;
-        end
-    end
-
     // csr_oldは現在のCSR値、csr_newは命令で計算した更新値。
     // csr_sourceはrs1の値、または即値形式ならrs1フィールドをゼロ拡張した値。
     wire [31:0] csr_source = funct3[2] ? {27'b0, rs1} : a;
@@ -750,11 +740,13 @@ module riscv #(
             MIE_ADDR:     csr_old = csr_reg.mie;
             MTVEC_ADDR:   csr_old = csr_reg.mtvec;
             MSCRATCH_ADDR: csr_old = csr_reg.mscratch;
+            // ベンダー・アーキテクチャ・実装の識別子は未割り当てのため0を返す。
+            MVENDORID_ADDR, MARCHID_ADDR, MIMPID_ADDR: csr_old = 32'b0;
             MHART_ADDR:    csr_old = MHART_ID;
             MEPC_ADDR:    csr_old = csr_reg.mepc;
             MCAUSE_ADDR:  csr_old = csr_reg.mcause;
             MTVAL_ADDR:   csr_old = csr_reg.mtval;
-            MIP_ADDR:     csr_old = {20'b0, uart_pending, 3'b0, timer_pending, 3'b0, msip, 3'b0};
+            MIP_ADDR:     csr_old = {20'b0, external_irq_pending, 3'b0, timer_pending, 3'b0, software_pending, 3'b0};
             default:      csr_old = 0;
         endcase
         case (funct3[1:0])
@@ -801,39 +793,6 @@ module riscv #(
         end
     end
 
-    // CLINTの各レジスタはRV32のワードアクセスで扱う。
-    reg [31:0] clint_read_word;
-    always_comb begin
-        case (result)
-            CLINT_MSIP_ADDR:        clint_read_word = {31'b0, msip};
-            CLINT_MTIME_ADDR:       clint_read_word = mtime[31:0];
-            CLINT_MTIME_ADDR + 4:   clint_read_word = mtime[63:32];
-            CLINT_MTIMECMP_ADDR:    clint_read_word = mtimecmp[31:0];
-            CLINT_MTIMECMP_ADDR + 4: clint_read_word = mtimecmp[63:32];
-            default:                clint_read_word = 0;
-        endcase
-    end
-
-    always_ff @(posedge clk) begin
-        if (reset) begin
-            msip <= 0;
-            mtime <= 0;
-            mtimecmp <= 0;
-        end else if (active) begin
-            mtime <= mtime + 1;
-            if (memory_done && saved_clint && |saved_wmem) begin
-                case (result)
-                    CLINT_MSIP_ADDR:        msip <= saved_store_data[0];
-                    CLINT_MTIME_ADDR:       mtime <= {mtime[63:32], saved_store_data};
-                    CLINT_MTIME_ADDR + 4:   mtime <= {saved_store_data, mtime[31:0]};
-                    CLINT_MTIMECMP_ADDR:    mtimecmp[31:0] <= saved_store_data;
-                    CLINT_MTIMECMP_ADDR+4:  mtimecmp[63:32] <= saved_store_data;
-                    default: begin end
-                endcase
-            end
-        end
-    end
-
     // 命令の状態遷移。DDRエラーと例外・割り込みの処理を通常の状態遷移より優先する。
     always_ff @(posedge clk) begin
         if (reset) begin
@@ -868,17 +827,16 @@ module riscv #(
                         saved_wmem <= wmem;
                         saved_rmem <= rmem;
                         saved_write_back <= is_write_back;
-                        saved_bus <= in_ddr(alu_out) || (external_mmio && !clint_access);
+                        saved_bus <= in_ddr(alu_out) || plic_access || clint_access || external_mmio;
                         saved_clint <= clint_access && !atomic_op;
                         saved_uart <= legacy_uart;
                         if (i_sc || is_store || legacy_uart || amo) reservation_valid <= 0;
                         state <= (is_load || is_store || legacy_uart) ? MEMORY : WRITEBACK;
                     end
                     MEMORY: if (memory_done) begin
-                        // AXIロードの応答をここで取り込み、次のWRITEBACKでrdに反映する。
+                        // バスのロード応答をここで取り込み、次のWRITEBACKでrdに反映する。
                         // 通常のストアは書き戻しがないので、このクロック端でPCを進める。
                         if (saved_bus) mmio_read_word <= mmio_rdata;
-                        else if (saved_clint) mmio_read_word <= clint_read_word;
                         if (amo) state <= AMO_WRITE;
                         else if (saved_write_back) state <= WRITEBACK;
                         else begin

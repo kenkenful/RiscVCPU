@@ -30,6 +30,7 @@ enum {
 
     SPI_RUN = SPI_MANUAL_SS | SPI_MASTER | SPI_ENABLE,
     SD_BLOCK_BYTES = 512,
+    SD_PROGRESS_BYTES = 256 * 1024,
     SD_INIT_RETRIES = 10000,
     SD_TOKEN_RETRIES = 50000,
     SPI_RX_POLL_LIMIT = 100000,
@@ -188,6 +189,9 @@ static bool sd_read_block(uint32_t lba, volatile uint8_t *target, uint32_t lengt
 static bool sd_load(uint32_t lba, uintptr_t address, uint32_t bytes)
 {
     volatile uint8_t *target = (volatile uint8_t *)address;
+#ifdef BOOT_DTB_ADDRESS
+    uint32_t copied = 0;
+#endif
     while (bytes != 0) {
         uint32_t length = bytes > SD_BLOCK_BYTES ? SD_BLOCK_BYTES : bytes;
         if (!sd_read_block(lba, target, length)) {
@@ -196,6 +200,12 @@ static bool sd_load(uint32_t lba, uintptr_t address, uint32_t bytes)
         ++lba;
         target += length;
         bytes -= length;
+#ifdef BOOT_DTB_ADDRESS
+        copied += length;
+        if (copied % SD_PROGRESS_BYTES == 0) {
+            uart_puts("BOOT: copied another 256 KiB\r\n");
+        }
+#endif
     }
     return true;
 }
@@ -207,6 +217,9 @@ int main(void)
         uart_puts("BOOT: SD init failed\r\n");
         return 1;
     }
+#ifdef BOOT_DTB_ADDRESS
+    uart_puts("BOOT: SD init complete\r\n");
+#endif
 
     if (!sd_load(SD_BOOT_LBA, BOOT_LOAD_ADDRESS, BOOT_IMAGE_BYTES)) {
         uart_puts("BOOT: SD read failed\r\n");

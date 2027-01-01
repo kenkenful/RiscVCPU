@@ -11,6 +11,12 @@
 #define MIE_MEIE (1u << 11)
 #define MCAUSE_EXTERNAL_IRQ 0x8000000bu
 
+#define PLIC_UART_PRIORITY (*(volatile uint32_t *)0x0c000004u)
+#define PLIC_ENABLE        (*(volatile uint32_t *)0x0c002000u)
+#define PLIC_THRESHOLD     (*(volatile uint32_t *)0x0c200000u)
+#define PLIC_CLAIM         (*(volatile uint32_t *)0x0c200004u)
+#define PLIC_UART_ID        1u
+
 static void uart_putc(uint8_t byte)
 {
     while (UART_STATUS & UART_TX_FULL) {
@@ -28,15 +34,22 @@ static void uart_trap(void)
         }
     }
 
-    // TX FIFOが空になったときも割り込む。受信データがある間だけエコーする。
-    while (UART_STATUS & UART_RX_VALID) {
-        uart_putc((uint8_t)UART_RX);
+    uint32_t source = PLIC_CLAIM;
+    if (source == PLIC_UART_ID) {
+        // TX FIFOが空になったときも割り込む。受信データがある間だけエコーする。
+        while (UART_STATUS & UART_RX_VALID) {
+            uart_putc((uint8_t)UART_RX);
+        }
+        PLIC_CLAIM = source;
     }
 }
 
 int main(void)
 {
     __asm__ volatile ("csrw mtvec, %0" :: "r"(uart_trap) : "memory");
+    PLIC_UART_PRIORITY = 1;
+    PLIC_THRESHOLD = 0;
+    PLIC_ENABLE = 1u << PLIC_UART_ID;
     UART_CONTROL = UART_IRQ_ENABLE;
     for (const char *p = "UART IRQ READY\r\n"; *p; ++p) {
         uart_putc((uint8_t)*p);

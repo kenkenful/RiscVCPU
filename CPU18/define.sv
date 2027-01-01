@@ -68,6 +68,16 @@ localparam [31:0] CLINT_MSIP_ADDR = CLINT_BASE;
 localparam [31:0] CLINT_MTIME_ADDR = CLINT_BASE + 32'hbff8;
 localparam [31:0] CLINT_MTIMECMP_ADDR = CLINT_BASE + 32'h4000;
 
+// 単一hart・MモードのPLIC。UARTをソース1に接続する。
+localparam [31:0] PLIC_BASE = 32'h0c00_0000;
+localparam [31:0] PLIC_END = 32'h0c40_0000;
+localparam [31:0] PLIC_UART_ID = 32'd1;
+localparam [31:0] PLIC_PRIORITY_ADDR = PLIC_BASE + 32'h000004;
+localparam [31:0] PLIC_PENDING_ADDR = PLIC_BASE + 32'h001000;
+localparam [31:0] PLIC_ENABLE_ADDR = PLIC_BASE + 32'h002000;
+localparam [31:0] PLIC_THRESHOLD_ADDR = PLIC_BASE + 32'h200000;
+localparam [31:0] PLIC_CLAIM_ADDR = PLIC_BASE + 32'h200004;
+
 // csr register
 parameter MSTATUS_ADDR   = 12'h300;
 parameter MISA_ADDR      = 12'h301;

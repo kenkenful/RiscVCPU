@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+
+prefix=${CROSS_COMPILE:-riscv64-linux-gnu-}
+build_dir=$(mktemp -d)
+trap 'rm -rf "$build_dir"' EXIT
+
+"${prefix}gcc" -march=rv32ima -mabi=ilp32 -c init.S -o "$build_dir/entry.o"
+"${prefix}gcc" -march=rv32ima -mabi=ilp32 -Os -ffreestanding -fPIC \
+    -fno-stack-protector -Wall -Wextra -c shell.c -o "$build_dir/shell.o"
+"${prefix}ld" -m elf32lriscv -shared -Bsymbolic --no-relax --no-undefined \
+    -z noexecstack -z stack-size=16384 -e _start \
+    "$build_dir/entry.o" "$build_dir/shell.o" -o "$build_dir/init"
+install -m 0755 "$build_dir/init" init

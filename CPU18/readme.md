@@ -12,6 +12,7 @@ CPU17をベースに、MモードCSRの `mhartid`（読み取り専用、hart ID
 | CPUアドレス | 用途 |
 | --- | --- |
 | `0x0000_0000〜0x0000_3fff` | 共有BRAM。ブートコード、データ、起動時スタック |
+| `0x0c00_0000〜0x0c3f_ffff` | CPU内部のPLIC。hart 0のMモード用、UARTはソース1 |
 | `0x4060_0000〜0x4060_ffff` | AXI UART Lite、115200 baud、8N1 |
 | `0x2000_0000` | hart 0 の `msip`（bit 0） |
 | `0x2000_4000` / `0x2000_4004` | hart 0 の `mtimecmp`（下位 / 上位32ビット） |
@@ -27,8 +28,8 @@ Nexys A7のDDR2全体を `0x8000_0000` からマップします。AXI回帰テ�
 
 MIGのキャリブレーション完了後にCPUを起動します。起動時の命令とデータで
 `top.v`にインスタンス化した16 KiBの同期Block RAMを共有します。
-CPU・UART・SPIは20 MHzで動作し、AXI InterconnectがMIGのUIクロックへ変換します。
-Clocking Wizardはボードの100 MHzからCPU用20 MHz、MIG入力用100 MHz、
+CPU・UART・SPI IPは50 MHzで動作し、AXI InterconnectがMIGのUIクロックへ変換します。
+Clocking Wizardはボードの100 MHzからCPU用50 MHz、MIG入力用100 MHz、
 DDRの遅延校正用200 MHzを供給します。
 
 CPUはフェッチ、デコード、実行、メモリアクセス、書き戻しを1命令ずつ進めます。
@@ -42,14 +43,35 @@ CPU14と同じRV32I・RV32M、LR/SCおよびワードAMO、Zicsr、M/Uモード�
 AXI応答待ちも含めて毎クロック進みます。割り込みは命令境界で受け付けます。
 `WFI` はNOPとして実行し、クロックを停止せずに次の命令へ進みます。
 `misa` はRV32IMAとUモードを示す `0x4010_1101` を返します。書き込んでも値は固定です。
+`mvendorid`、`marchid`、`mimpid` はMモードの読み取り専用CSRで、未割り当てのIDとして0を返します。
 
-CLINTベースは `0x2000_0000` です。上表のCLINTレジスタにはMモードから
-32ビットのロード・ストアでアクセスします。
+CLINTベースは `0x2000_0000` です。`top.v` がMMIO要求を `clint.sv` に振り分け、
+CLINTからのタイマー・ソフトウェア割り込み要求をCPUコアに渡します。
+上表のCLINTレジスタにはMモードから32ビットのロード・ストアでアクセスします。
 `msip` に1を書くと `mip.MSIP` が立ち、`mie.MSIE` と `mstatus.MIE` が有効な
 Mモードでは原因コード3の割り込みを受け付けます。
 ハンドラで `msip` に0を書いて解除します。同時に要求がある場合の優先順は、
 マシン外部、マシンソフトウェア、マシンタイマーです。
 UART LiteとAXI Quad SPIのアドレスはDigilentのArty設計例に合わせています。
+
+## PLICとUART割り込み
+
+`top.v` でAXI UART Liteの割り込み出力を `plic.sv` に接続します。
+PLICが立ち上がりを保持し、CPUにレベル信号でマシン外部割り込み（原因コード11）を通知します。
+CPUはPLICにMモードの32ビットロード・ストアでアクセスします。
+
+| アドレス | レジスタ |
+| --- | --- |
+| `0x0c00_0004` | UARTの優先度 |
+| `0x0c00_1000` | 保留状態。UARTはbit 1 |
+| `0x0c00_2000` | 割り込み許可。UARTはbit 1 |
+| `0x0c20_0000` | 通知しきい値 |
+| `0x0c20_0004` | 読み込みでclaim、ソースIDの書き込みでcomplete |
+
+LinuxのDevice Treeでは、PLICを `sifive,plic-1.0.0` に対応する割り込みコントローラ
+として宣言し、`riscv,ndev = <1>;` と `interrupts-extended = <&cpu_intc 11>;`
+を指定します。UARTノードは `interrupt-parent = <&plic>;` と
+`interrupts = <1>;` を指定します。PLICのMMIO範囲はCPU内部で処理されます。
 
 ## DDRキャッシュ
 
@@ -137,14 +159,132 @@ PCをNexys A7のUSB-UARTに接続し、シリアル端末を115200 baud、8N1、
 
 ## Linuxイメージ用ローダー
 
-CPU18用のRV32 Mモード・NOMMUカーネル `Image` とボード用DTBを指定してビルドします。
+CPU18では、RV32・Mモード・単一hart・MMUなしのLinuxを、microSDからDDRへ転送して起動します。
+以下はLinux 6.12を使う手順です。コマンドはRiscVCPUリポジトリのルートから実行します。
+
+### 1. カーネルのビルド環境を用意する
+
+Ubuntu／DebianのホストPCに、カーネルのビルドとDTBの生成に使うツールをインストールします。
 
 ```sh
-SD_BOOT_LBA=0 CPU18/soft/make /path/to/Image /path/to/cpu18.dtb
+sudo apt install git build-essential gcc-riscv64-linux-gnu \
+    bc bison flex libssl-dev libelf-dev device-tree-compiler
 ```
 
-生成される `CPU18/soft/boot.hex` をVivadoビルドに使い、同時に生成される
-`CPU18/soft/linux.sd.bin` をSDカードの指定LBAにRAWで書き込みます。
+`riscv64-linux-gnu-` はクロスツールチェーンの接頭辞です。カーネル設定でRV32を選ぶと、
+コンパイラとリンカにRV32向けのオプションが渡されます。
+`CPU18/linux-cpu18` にLinux 6.12のソースを取得済みなら、次のクローンは省略できます。
+
+```sh
+git clone --depth 1 --branch v6.12 \
+    https://github.com/torvalds/linux.git CPU18/linux-cpu18
+```
+
+### 2. CPU18向けカーネルを設定してビルドする
+
+新規ビルドでは最小設定から始め、UART Liteコンソールと簡易シェルを含むinitramfsを組み込みます。
+`make allnoconfig` は既存の `.config` を作り直します。設定済みの場合は、
+`make allnoconfig` を省略して必要な設定を追加できます。
+
+```sh
+CPU18/initramfs/make
+
+(
+    cd CPU18/linux-cpu18
+    export ARCH=riscv CROSS_COMPILE=riscv64-linux-gnu-
+
+    make allnoconfig
+    scripts/config \
+        -e NONPORTABLE -d ARCH_RV64I -e ARCH_RV32I \
+        -d MMU -e RISCV_M_MODE -d SMP \
+        -d RISCV_ISA_C -d FPU -d RISCV_ISA_V \
+        -e PRINTK -e TTY -e SERIAL_UARTLITE -e SERIAL_UARTLITE_CONSOLE \
+        -e BLK_DEV_INITRD -e BINFMT_ELF_FDPIC -e INITRAMFS_COMPRESSION_NONE \
+        --set-str INITRAMFS_SOURCE ../initramfs/initramfs.list
+    make olddefconfig
+
+    grep -E 'ARCH_RV32I|RISCV_M_MODE|CONFIG_MMU|CONFIG_SMP|RISCV_ISA_C|CONFIG_FPU|RISCV_ISA_V|CLINT_TIMER|SIFIVE_PLIC|SERIAL_UARTLITE' .config
+    make -j"$(nproc)" Image
+    file vmlinux
+)
+```
+
+`.config` で `CONFIG_ARCH_RV32I=y`、`CONFIG_RISCV_M_MODE=y`、
+`# CONFIG_MMU is not set` を確認します。CLINTとPLICは `CONFIG_CLINT_TIMER=y`、
+`CONFIG_SIFIVE_PLIC=y` になります。`file vmlinux` の出力は32ビットRISC-V ELFです。
+SDイメージの入力には `CPU18/linux-cpu18/arch/riscv/boot/Image` を使います。
+[Linux 6.12のRISC-Vカーネル設定](https://github.com/torvalds/linux/blob/v6.12/arch/riscv/Kconfig)
+
+[`initramfs/make`](initramfs/make) は、シェルをRV32IMA・ILP32の位置独立ELFとして
+ビルドします。シェルはカーネルに内蔵され、`/init` として直接起動します。
+SDカードにはブートローダー用のRAWイメージを書き込み、ルートファイルシステムは
+カーネルに内蔵したinitramfsを使います。
+
+### 3. DTBとSDイメージを作る
+
+[`cpu18.dts`](cpu18.dts) には、Nexys A7向けの50 MHzのCPU・タイマー、
+128 MiBのDDR、CLINT、PLIC、115200 baudのUART Liteを記述しています。
+同梱の [`cpu18.dtb`](cpu18.dtb) を使えます。DTSを編集した場合は `dtc` で再生成します。
+
+`CPU18/soft/make` はブートローダーのビルドに既定で
+`/opt/riscv/bin/riscv32-unknown-elf-gcc` を使います。別のツールチェーンを使う場合は、
+RV32に対応するGCCの実行ファイルを `RISCV_GCC` で指定します。
+
+```sh
+dtc -I dts -O dtb -o CPU18/cpu18.dtb CPU18/cpu18.dts
+SD_BOOT_LBA=0 CPU18/soft/make \
+    CPU18/linux-cpu18/arch/riscv/boot/Image CPU18/cpu18.dtb
+```
+
+生成物はFPGAの起動用BRAMに入れる `CPU18/soft/boot.hex` と、SDカードに書き込む
+`CPU18/soft/linux.sd.bin` です。FPGA用ビットストリームには、このビルドで生成した
+`boot.hex` を組み込みます。Vivadoの手順は上の[ビルド](#ビルド)を参照してください。
+
+### 4. SDカードにRAWで書き込む
+
+```sh
+lsblk -o NAME,SIZE,MODEL,TRAN,MOUNTPOINTS
+```
+
+容量とモデルを確認し、対象のSDカードを特定します。マウント中のパーティションが
+あればアンマウントします。以下の `/dev/sdX` は、確認したカード全体のデバイス名に
+置き換えてください。**LBA 0に書き込むと、カードの既存パーティション情報が上書きされます。**
+
+```sh
+sudo dd if=CPU18/soft/linux.sd.bin of=/dev/sdX \
+    bs=512 seek=0 conv=sync,notrunc,fsync status=progress
+```
+
+`seek` は512バイト単位で指定し、ビルド時の `SD_BOOT_LBA` とそろえます。
+書き込みが完了したらカードをNexys A7に挿し、同じビルドのビットストリームで起動します。
+起動ログはUSB-UARTで115200 baud、8N1、フロー制御なしで確認します。
+`Run /init as init process` の後に `CPU18 shell. Type help.` と `cpu18#` が出たら、
+次のようにコマンドを入力し、それぞれEnterを押します。
+
+```text
+cpu18# help
+help  echo [text]  pwd  cd [dir]  ls [dir]  cat file
+cpu18# echo hello
+hello
+cpu18# pwd
+/
+cpu18# ls /
+```
+
+シェルが使えるコマンドはこの6つです。BusyBox、外部コマンド、パイプ、
+リダイレクトを使うには別途対応が必要です。シェルを変更してカーネルを再ビルドしたら、
+SDイメージを書き直します。`boot.hex` の内容が変わった場合は、そのファイルを組み込んだ
+ビットストリームも再生成します。`boot.hex` が書き込み済みのビットストリームに
+使ったファイルと同一なら、ビットストリームはそのまま使えます。
+
+Linux用ローダーは `BOOT: SD init complete` を表示した後、256 KiB転送するごとに
+`BOOT: copied another 256 KiB` を表示します。標準ビルドのSPIクロックは
+50 MHz ÷ 128（約390.6 kHz）です。3.1 MBのイメージではデータ転送だけで約64秒かかり、
+SDコマンドやDDRへの書き込み時間が加わります。手動で作ったVivadoプロジェクトでも、
+CPU・UART・SPI IPの入力クロックを50 MHz、SPIの分周比を128にそろえてください。
+
+### SDイメージの配置
+
 SDイメージではカーネルを先頭に置き、次の512バイト境界からDTBを配置します。
 ローダーはカーネルをDDRの `0x8000_0000`、DTBを `0x87F0_0000` に転送し、
 `a0 = 0`、`a1 = 0x87F0_0000` でカーネルに制御を渡します。

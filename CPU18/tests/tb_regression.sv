@@ -318,6 +318,18 @@ module tb_regression;
         `IMEM[1] = 32'h301021f3; // csrrs x3,misa,x0
         run_to_trap(2,4);
 
+        // The ID CSR reads used by Linux apply_boot_alternatives().
+        setup(32'hf11027f3,0,0); // csrr a5,mvendorid
+        `IMEM[1] = 32'hf1202873; // csrr a6,marchid
+        `IMEM[2] = 32'hf13028f3; // csrr a7,mimpid
+        `IMEM[3] = 32'h00100073;
+        run_to_trap(3,12);
+        check(dut.riscv_0.regfile[15] === 0 && dut.riscv_0.regfile[16] === 0 &&
+              dut.riscv_0.regfile[17] === 0,"machine ID CSRs report unassigned IDs");
+        fault_test(32'hf11011f3,0,0,2); // csrrw x3,mvendorid,x0
+        fault_test(32'hf12011f3,0,0,2); // csrrw x3,marchid,x0
+        fault_test(32'hf13011f3,0,0,2); // csrrw x3,mimpid,x0
+
         alu(32'hf14021f3,0,0,0); // csrrs x3,mhartid,x0
         fault_test(32'hf14011f3,0,0,2); // csrrw x3,mhartid,x0
         fault_test(32'hf140a1f3,0,0,2); // csrrs x3,mhartid,x1, even if x1 holds zero
@@ -349,9 +361,9 @@ module tb_regression;
 
         setup(s_inst(0,2),32'h20004000,123);
         run_to_trap(3,4);
-        check(dut.riscv_0.mtimecmp === 123,"timer MMIO store");
+        check(dut.clint_0.mtimecmp === 123,"timer MMIO store");
         setup(i_inst(0,2,7'h03),32'h20004000,0);
-        dut.riscv_0.mtimecmp = 123;
+        dut.clint_0.mtimecmp = 123;
         run_to_trap(3,4);
         check(dut.riscv_0.regfile[3] === 123,"timer MMIO load");
         setup(i_inst(0,2,7'h03),32'h20000000,0); // lw x3,0(x1)
@@ -367,7 +379,7 @@ module tb_regression;
             integer handler_word, cycles;
             // Set MSIP with MIE cleared, then read and attempt to clear mip via CSR.
             setup(s_inst(0,2),32'h20000000,32'hffffffff);
-            dut.riscv_0.mtimecmp = '1;
+            dut.clint_0.mtimecmp = '1;
             dut.riscv_0.csr_reg.mtvec = vect ? 32'h81 : 32'h80;
             `IMEM[1] = i_inst(0,2,7'h03); // lw x3,0(x1)
             `IMEM[2] = 32'h34401273; // csrrw x4,mip,x0
@@ -390,19 +402,37 @@ module tb_regression;
                   dut.riscv_0.regfile[5] === 8,"MSIP bit mask, CSR access and trap entry");
             run_to_trap(3,28);
             check(dut.riscv_0.regfile[6] === 8 &&
-                  dut.riscv_0.regfile[3] === 0 && !dut.riscv_0.msip,
+                  dut.riscv_0.regfile[3] === 0 && !dut.clint_0.msip,
                   "MSIP stays pending in the handler until MMIO clear");
         end
 
+        // A pending PLIC source remains claimable even when the threshold masks notification.
+        setup(s_inst(0,2),32'h0c200000,1);
+        dut.plic_0.pending = 1;
+        dut.plic_0.uart_enabled = 1;
+        dut.plic_0.uart_priority = 1;
+        dut.clint_0.mtimecmp = '1;
+        `IMEM[1] = 32'h34402273; // csrrs x4,mip,x0
+        `IMEM[2] = i_inst(4,2,7'h03); // lw x3,4(x1): claim
+        `IMEM[3] = 32'h00100073;
+        run_to_trap(3,12);
+        check(dut.riscv_0.regfile[4] === 0 && dut.riscv_0.regfile[3] === 1 &&
+              dut.plic_0.claimed && !dut.plic_0.pending,"PLIC threshold masks MEIP without filtering claim");
+
         // Vectored handlers record the order when all three sources are pending.
         setup(s_inst(0,2),32'h20000000,1);
-        dut.riscv_0.uart_pending = 1;
+        dut.plic_0.pending = 1;
+        dut.plic_0.uart_enabled = 1;
+        dut.plic_0.uart_priority = 1;
+        dut.riscv_0.regfile[10] = 32'h0c200004;
         dut.riscv_0.csr_reg.mtvec = 32'h81;
         dut.riscv_0.csr_reg.mie = 32'h888;
         `IMEM[1] = 32'h30046073; // csrsi mstatus,8
         `IMEM[2] = 32'h00100073;
         `IMEM[43] = 32'h34202373; // MEI: csrrs x6,mcause,x0
-        `IMEM[44] = 32'h30200073; // mret
+        `IMEM[44] = 32'h00052583; // lw x11,0(x10): claim
+        `IMEM[45] = 32'h00b52023; // sw x11,0(x10): complete
+        `IMEM[46] = 32'h30200073; // mret
         `IMEM[35] = 32'h342023f3; // MSI: csrrs x7,mcause,x0
         `IMEM[36] = 32'h00030493; // addi x9,x6,0
         `IMEM[37] = 32'h0000a023; // sw x0,0(x1)
@@ -411,7 +441,7 @@ module tb_regression;
         `IMEM[40] = 32'h30401073; // csrw mie,x0
         `IMEM[41] = 32'h30200073; // mret
         run_to_trap(3,8);
-        check(dut.riscv_0.regfile[9] === 32'h8000000b &&
+        check(dut.riscv_0.regfile[9] === 32'h8000000b && dut.riscv_0.regfile[11] === 1 &&
               dut.riscv_0.regfile[7] === 32'h80000003 &&
               dut.riscv_0.regfile[8] === 32'h80000007,"external IRQ precedes software IRQ, then timer IRQ");
 
@@ -436,31 +466,31 @@ module tb_regression;
         setup(32'h00000013,0,0);
         begin
             reg [63:0] before_time;
-            before_time = dut.riscv_0.mtime;
+            before_time = dut.clint_0.mtime;
             tick(); tick();
-            check(dut.riscv_0.mtime === before_time+2,"mtime runs with interrupts disabled");
+            check(dut.clint_0.mtime === before_time+2,"mtime runs with interrupts disabled");
         end
         setup(32'h344021f3,0,0); // csrrs x3,mip,x0
-        dut.riscv_0.mtime = 10; dut.riscv_0.mtimecmp = 5;
+        dut.clint_0.mtime = 10; dut.clint_0.mtimecmp = 5;
         run_to_trap(3,4);
         check(dut.riscv_0.regfile[3] === 32'h80,"MTIP pending while disabled");
         setup(32'h344021f3,0,0);
-        dut.riscv_0.mtime = 10; dut.riscv_0.mtimecmp = 100;
+        dut.clint_0.mtime = 10; dut.clint_0.mtimecmp = 100;
         run_to_trap(3,4);
         check(dut.riscv_0.regfile[3] === 0,"MTIP clears when compare is in future");
         setup(32'h3440d1f3,0,0); // csrrwi x3,mip,1 cannot change hardware pending
-        dut.riscv_0.mtime = 10; dut.riscv_0.mtimecmp = 5;
+        dut.clint_0.mtime = 10; dut.clint_0.mtimecmp = 5;
         run_to_trap(3,4);
         check(dut.riscv_0.regfile[3] === 32'h80,"MIP write preserves hardware pending");
         setup(s_inst(0,2),32'h20004004,32'h12345678);
         run_to_trap(3,4);
-        check(dut.riscv_0.mtimecmp === 64'h1234567800000000,"mtimecmp high word write");
+        check(dut.clint_0.mtimecmp === 64'h1234567800000000,"mtimecmp high word write");
         setup(i_inst(0,2,7'h03),32'h20004004,0);
-        dut.riscv_0.mtimecmp = 64'h123456789abcdef0;
+        dut.clint_0.mtimecmp = 64'h123456789abcdef0;
         run_to_trap(3,4);
         check(dut.riscv_0.regfile[3] === 32'h12345678,"mtimecmp high word read");
         setup(i_inst(0,2,7'h03),32'h2000bffc,0);
-        dut.riscv_0.mtime = 64'h8765432100000000;
+        dut.clint_0.mtime = 64'h8765432100000000;
         run_to_trap(3,4);
         check(dut.riscv_0.regfile[3] === 32'h87654321,"mtime high word read");
         setup(32'h300091f3,32'hffffffff,0); // csrrw x3,mstatus,x1
@@ -492,7 +522,7 @@ module tb_regression;
         dut.riscv_0.curr_cpu_mode = 0;
         dut.riscv_0.csr_reg.mie.mtie = 1;
         dut.riscv_0.csr_reg.mstatus.mie = 0;
-        dut.riscv_0.mtimecmp = 0;
+        dut.clint_0.mtimecmp = 0;
         repeat (2) tick();
         tick();
         while (!dut.riscv_0.csr_reg.mcause.interrupt) tick();
@@ -509,7 +539,7 @@ module tb_regression;
         setup(32'h00c001ef,`DATA_BASE,5); // jal x3,+12
         dut.riscv_0.csr_reg.mie.mtie = 1;
         dut.riscv_0.csr_reg.mstatus.mie = 1;
-        dut.riscv_0.mtimecmp = 0;
+        dut.clint_0.mtimecmp = 0;
         repeat (2) tick();
         tick();
         while (!dut.riscv_0.csr_reg.mcause.interrupt) tick();

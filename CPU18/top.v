@@ -91,6 +91,14 @@ module top #(
     wire mmio_valid, mmio_write, mmio_ready, mmio_error;
     wire [31:0] mmio_addr, mmio_wdata, mmio_rdata;
     wire [3:0] mmio_wstrb;
+    wire plic_irq, plic_ready, cache_ready, cache_error;
+    wire [31:0] plic_rdata, cache_rdata;
+    wire plic_select;
+    wire clint_timer_pending, clint_software_pending, clint_ready, clint_select;
+    wire [31:0] clint_rdata;
+    assign mmio_ready = clint_select ? clint_ready : plic_select ? plic_ready : cache_ready;
+    assign mmio_error = !clint_select && !plic_select && cache_error;
+    assign mmio_rdata = clint_select ? clint_rdata : plic_select ? plic_rdata : cache_rdata;
     wire ram_en;
     wire [11:0] ram_addr;
     wire [31:0] ram_wdata, ram_read;
@@ -103,10 +111,13 @@ module top #(
 
     riscv #(.AXI_MMIO(AXI_MMIO)) riscv_0 (
         .clk(clk), .reset(cpu_reset), .ddr_fault(ddr_fault), .cache_invalidate(cache_invalidate),
-        .uart_irq(uart_irq),
+        .external_irq_pending(plic_irq),
+        .timer_pending(clint_timer_pending), .software_pending(clint_software_pending),
         .uart_en(uart_en), .uart_tx_data(uart_tx_data),
         .mmio_valid(mmio_valid), .mmio_write(mmio_write),
         .mmio_addr(mmio_addr), .mmio_wdata(mmio_wdata), .mmio_wstrb(mmio_wstrb),
+        .mmio_plic(plic_select),
+        .mmio_clint(clint_select),
         .mmio_ready(mmio_ready), .mmio_error(mmio_error), .mmio_rdata(mmio_rdata),
         .ram_en(ram_en), .ram_addr(ram_addr), .ram_wdata(ram_wdata),
         .ram_wstrb(ram_wstrb), .ram_read(ram_read)
@@ -116,11 +127,27 @@ module top #(
     wire [31:0] bus_addr, bus_wdata, bus_rdata;
     wire [3:0] bus_wstrb;
 
+    clint clint_0 (
+        .clk(clk), .reset(cpu_reset), .run(!ddr_fault),
+        .timer_pending(clint_timer_pending), .software_pending(clint_software_pending),
+        .req_valid(mmio_valid && clint_select), .req_write(mmio_write),
+        .req_addr(mmio_addr), .req_wdata(mmio_wdata),
+        .req_ready(clint_ready), .req_rdata(clint_rdata)
+    );
+
+    plic plic_0 (
+        .clk(clk), .reset(cpu_reset), .uart_irq(uart_irq), .external_irq(plic_irq),
+        .req_valid(mmio_valid && plic_select), .req_write(mmio_write),
+        .req_addr(mmio_addr), .req_wdata(mmio_wdata),
+        .req_ready(plic_ready), .req_rdata(plic_rdata)
+    );
+
     ddr_cache cache_0 (
         .clk(clk), .reset(cpu_reset), .invalidate(cache_invalidate),
-        .req_valid(mmio_valid), .req_write(mmio_write), .req_addr(mmio_addr),
-        .req_wdata(mmio_wdata), .req_wstrb(mmio_wstrb), .req_ready(mmio_ready),
-        .req_error(mmio_error), .req_rdata(mmio_rdata),
+        .req_valid(mmio_valid && !plic_select && !clint_select),
+        .req_write(mmio_write), .req_addr(mmio_addr),
+        .req_wdata(mmio_wdata), .req_wstrb(mmio_wstrb), .req_ready(cache_ready),
+        .req_error(cache_error), .req_rdata(cache_rdata),
         .bus_valid(bus_valid), .bus_write(bus_write), .bus_addr(bus_addr),
         .bus_wdata(bus_wdata), .bus_wstrb(bus_wstrb), .bus_ready(bus_ready),
         .bus_error(bus_error), .bus_rdata(bus_rdata)

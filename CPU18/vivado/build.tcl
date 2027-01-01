@@ -23,7 +23,8 @@ create_project cpu18 $build_dir -part xc7a${model}csg324-1
 set_property board_part $board [current_project]
 add_files -norecurse [list $root/CPU18/vivado/cpu16_bd.v $root/CPU18/top.v \
     $root/CPU18/mem.sv $root/CPU18/riscv.sv $root/CPU18/define.sv \
-    $root/CPU18/axi_mmio.sv $root/CPU18/ddr_cache.sv $root/CPU18/mdiv.sv $boot_file]
+    $root/CPU18/axi_mmio.sv $root/CPU18/ddr_cache.sv $root/CPU18/mdiv.sv \
+    $root/CPU18/plic.sv $root/CPU18/clint.sv $boot_file]
 set_property file_type {Memory Initialization Files} [get_files */boot.hex]
 add_files -fileset constrs_1 -norecurse $root/CPU18/vivado/nexys_a7.xdc
 set_property PROCESSING_ORDER LATE [get_files */nexys_a7.xdc]
@@ -52,11 +53,11 @@ set_property -dict {CONFIG.NUM_SI 1 CONFIG.NUM_MI 3} $axi
 set uart [create_bd_cell -type ip -vlnv xilinx.com:ip:axi_uartlite:2.0 uart]
 set_property CONFIG.C_BAUDRATE 115200 $uart
 set spi [create_bd_cell -type ip -vlnv xilinx.com:ip:axi_quad_spi:3.2 spi]
-set_property -dict {CONFIG.C_SPI_MODE 0 CONFIG.C_SCK_RATIO 16 CONFIG.Multiples16 4 \
+set_property -dict {CONFIG.C_SPI_MODE 0 CONFIG.C_SCK_RATIO 16 CONFIG.Multiples16 8 \
     CONFIG.C_FIFO_DEPTH 16 CONFIG.C_USE_STARTUP 0} $spi
 set cpu_clock [create_bd_cell -type ip -vlnv xilinx.com:ip:clk_wiz:6.0 cpu_clock]
 set_property -dict {CONFIG.PRIM_IN_FREQ 100.000 CONFIG.USE_RESET false
-    CONFIG.CLKOUT2_USED true CONFIG.CLKOUT3_USED true CONFIG.CLKOUT1_REQUESTED_OUT_FREQ 20.000
+    CONFIG.CLKOUT2_USED true CONFIG.CLKOUT3_USED true CONFIG.CLKOUT1_REQUESTED_OUT_FREQ 50.000
     CONFIG.CLKOUT2_REQUESTED_OUT_FREQ 100.000 CONFIG.CLKOUT3_REQUESTED_OUT_FREQ 200.000} $cpu_clock
 set mig_resetn [create_bd_cell -type ip -vlnv xilinx.com:ip:util_vector_logic:2.0 mig_resetn]
 set_property -dict {CONFIG.C_OPERATION and CONFIG.C_SIZE 1} $mig_resetn
