@@ -33,7 +33,7 @@ CPUは `pc` を委譲先の `stvec` または `mtvec` のベースアドレス�
 命令フェッチのページフォルトでは仮想アドレスは `pc` です。ロードやストアでは
 `alu_out` にある実効アドレスです。
 
-同梱の [`operating-system-in-1000-lines`](operating-system-in-1000-lines/kernel.c#L538) では、
+外部プロジェクト [`operating-system-in-1000-lines`](https://github.com/nuta/operating-system-in-1000-lines) では、
 `stvec` に `kernel_entry` を登録します。`kernel_entry` はレジスタをスタックに保存して
 `handle_trap()` を呼びます。Uモードの `ecall` ならシステムコールを処理し、`sepc` を
 4進めます。その後、レジスタを復元して `sret` で次の命令へ戻ります。
@@ -50,7 +50,7 @@ S/U遷移・Sv32テストを実行できます。
 bash CPU19/tests/run.sh
 ```
 
-同梱の `operating-system-in-1000-lines` をNexys A7で起動するには、別途UART用のSBI、
+このOSをNexys A7で起動するには、別途UART用のSBI、
 Sモードへのブート処理、およびQEMU用VirtIOの扱いを決める必要があります。
 
 
