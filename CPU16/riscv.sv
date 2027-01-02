@@ -8,6 +8,12 @@ module riscv #(
 )(
       clk,
       reset,
+      timer_pending,
+      timer_run,
+      timer_write,
+      timer_addr,
+      timer_wdata,
+      timer_read_word,
       uart_en,
       uart_tx_data,
       ddr_fault,
@@ -192,8 +198,6 @@ module riscv #(
     // timer_pendingは比較結果、timer_irqは現在のモードと割り込み許可を加味した要求。
     csr_reg_t csr_reg;
     reg [1:0] curr_cpu_mode;
-    reg [63:0] mtime, mtimecmp;
-    wire timer_pending = mtime >= mtimecmp;
     wire timer_irq = timer_pending && csr_reg.mie.mtie &&
                      (curr_cpu_mode != MACHINE_MODE || csr_reg.mstatus.mie);
 
@@ -764,34 +768,15 @@ module riscv #(
         end
     end
 
-    // RV32から64ビットタイマーを扱えるよう、アドレスに応じて上下32ビットを選ぶ。
-    reg [31:0] timer_read_word;
-    always_comb begin
-        case (result)
-            MTIME_ADDR:       timer_read_word = mtime[31:0];
-            MTIME_ADDR + 4:   timer_read_word = mtime[63:32];
-            MTIMECMP_ADDR:    timer_read_word = mtimecmp[31:0];
-            default:          timer_read_word = mtimecmp[63:32];
-        endcase
-    end
+    input wire timer_pending;
+    input wire [31:0] timer_read_word;
+    output wire timer_run, timer_write;
+    output wire [31:0] timer_addr, timer_wdata;
 
-    always_ff @(posedge clk) begin
-        if (reset) begin
-            mtime <= 0;
-            mtimecmp <= 0;
-        end else if (active) begin
-            mtime <= mtime + 1;
-            if (memory_done && saved_timer && |saved_wmem) begin
-                case (result)
-                    MTIME_ADDR:       mtime <= {mtime[63:32], saved_store_data};
-                    MTIME_ADDR + 4:   mtime <= {saved_store_data, mtime[31:0]};
-                    MTIMECMP_ADDR:    mtimecmp[31:0] <= saved_store_data;
-                    MTIMECMP_ADDR+4:  mtimecmp[63:32] <= saved_store_data;
-                    default: begin end
-                endcase
-            end
-        end
-    end
+    assign timer_run = active;
+    assign timer_write = memory_done && saved_timer && |saved_wmem;
+    assign timer_addr = result;
+    assign timer_wdata = saved_store_data;
 
     // 命令の状態遷移。DDRエラーと例外・割り込みの処理を通常の状態遷移より優先する。
     always_ff @(posedge clk) begin

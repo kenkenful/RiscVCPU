@@ -22,7 +22,7 @@ if {![file exists $boot_file] || [file tail $boot_file] ne "boot.hex"} {
 create_project cpu16 $build_dir -part xc7a${model}csg324-1
 set_property board_part $board [current_project]
 add_files -norecurse [list $root/CPU16/vivado/cpu16_bd.v $root/CPU16/top.v \
-    $root/CPU16/mem.sv $root/CPU16/riscv.sv $root/CPU16/define.sv \
+    $root/CPU16/mem.sv $root/CPU16/riscv.sv $root/CPU16/clint.sv $root/CPU16/define.sv \
     $root/CPU16/axi_mmio.sv $root/CPU16/ddr_cache.sv $root/CPU16/mdiv.sv $boot_file]
 set_property file_type {Memory Initialization Files} [get_files */boot.hex]
 add_files -fileset constrs_1 -norecurse $root/CPU16/vivado/nexys_a7.xdc

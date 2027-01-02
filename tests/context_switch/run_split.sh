@@ -10,7 +10,7 @@ for cpu in ${*:-11 12}; do
     defs=(-DSPLIT_MEMORY)
     if [[ $cpu == 12 ]]; then defs+=(-DTHREE_STAGE); fi
     "${IVERILOG:-iverilog}" -g2012 -I "CPU$cpu" "${defs[@]}" -s tb_context -o "$build_dir/sim" \
-        CPU0/axi_mmio.sv CPU1/mdiv.sv "CPU$cpu/riscv.sv" "CPU$cpu/top.sv" "CPU$cpu/imem.sv" "CPU$cpu/dmem.sv" tests/context_switch/tb.sv \
+        CPU0/axi_mmio.sv CPU1/mdiv.sv "CPU$cpu/riscv.sv" "CPU$cpu/clint.sv" "CPU$cpu/top.sv" "CPU$cpu/imem.sv" "CPU$cpu/dmem.sv" tests/context_switch/tb.sv \
         2> "$build_dir/compile.log" || { cat "$build_dir/compile.log"; exit 1; }
     for mode in interrupt tasks; do
         sources=(CPU11/soft/start.S CPU11/soft/test.c)

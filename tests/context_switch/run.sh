@@ -28,7 +28,7 @@ end_pc=$(awk '$3=="_end" {print $1}' "$build_dir/symbols")
 fib_pc=$(awk '$3=="fib" {print $1}' "$build_dir/symbols")
 timer_pc=$(awk '$3=="Timer" {print $1}' "$build_dir/symbols")
 "${IVERILOG:-iverilog}" -g2012 -I "CPU$cpu" "${defines[@]}" -s tb_context -o "$build_dir/sim" \
-    CPU0/axi_mmio.sv CPU1/mdiv.sv "CPU$cpu/riscv.sv" "CPU$cpu/mem.sv" "CPU$cpu/top.sv" tests/context_switch/tb.sv \
+    CPU0/axi_mmio.sv CPU1/mdiv.sv "CPU$cpu/riscv.sv" "CPU$cpu/clint.sv" "CPU$cpu/mem.sv" "CPU$cpu/top.sv" tests/context_switch/tb.sv \
     2> "$build_dir/compile.log" || { cat "$build_dir/compile.log"; exit 1; }
 "${VVP:-vvp}" "$build_dir/sim" +HEX="$build_dir/program.hex" +END="$end_pc" +FIB="$fib_pc" +TIMER="$timer_pc"
 

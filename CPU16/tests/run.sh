@@ -4,7 +4,7 @@ cd "$(dirname "$0")/../.."
 build_dir=$(mktemp -d)
 trap 'rm -rf "$build_dir"' EXIT
 "${IVERILOG:-iverilog}" -g2012 -I CPU16 -DCPU_LEVEL=16 -s tb_regression -o "$build_dir/regression" \
-    CPU16/{mdiv,mem,riscv,axi_mmio,ddr_cache}.sv CPU16/top.v CPU16/tests/tb_regression.sv \
+    CPU16/{mdiv,mem,riscv,axi_mmio,ddr_cache,clint}.sv CPU16/top.v CPU16/tests/tb_regression.sv \
     2>"$build_dir/compile.log" || { cat "$build_dir/compile.log"; exit 1; }
 "${VVP:-vvp}" "$build_dir/regression"
 CPU16/tests/run_axi_uart.sh

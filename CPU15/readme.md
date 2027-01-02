@@ -2,6 +2,8 @@
 
 **概要**　マルチサイクル RV32IM＋CSR、アトミック命令（AMO・LR/SC）、マシンタイマー割り込み、microSDブート・DDR2。
 
+マシンタイマーは `clint.sv` にあり、`top.v` でCPU本体に接続します。
+
 CPU2のマルチサイクル制御をベースに、CPU14のSDブートとDDR2アクセスを実装しました。
 リセット後は共有BRAMの`0x0000_0000`から実行します。
 `boot.c`がオンボードmicroSDからRAWバイナリを読み出し、AXI InterconnectとMIGを

@@ -2,6 +2,8 @@
 
 **概要**　5段パイプライン RV32IM＋CSR、アトミック命令（AMO・LR/SC）、マシンタイマー割り込み、microSDブート・DDR2。
 
+マシンタイマーは `clint.sv` にあり、`top.sv` でCPU本体に接続します。
+
 リセット後はCPU13と同じ共有BRAMの`0x0000_0000`から実行します。
 `boot.c`がオンボードmicroSDからRAWバイナリを読み出し、AXI InterconnectとMIGを
 経由してDDR2の`0x8000_0000`にコピーします。転送後は`FENCE.I`を実行し、

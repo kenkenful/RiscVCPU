@@ -4,7 +4,7 @@
 
 CPU9_2の統合メモリ、5段パイプライン、ID段の分岐・JAL/JALR判定を基準とし、
 CPU11のCSR・タイマー割り込み・AMO/LR/SCを追加した実装です。
-`riscv.sv`、`mem.sv`、`define.sv`、`top.sv`、共通の `CPU0/axi_mmio.sv` で構成します。
+`riscv.sv`、`mem.sv`、`clint.sv`、`define.sv`、`top.sv`、共通の `CPU0/axi_mmio.sv` で構成します。
 
 ## パイプライン
 
@@ -143,6 +143,7 @@ CPU10/softのタイマー割り込みテストは7回の全レジスタ復元・
 ```text
 top.sv
   ├─ riscv_0 : riscv（CPU本体）
+  ├─ clint_0 : clint（マシンタイマー）
   ├─ axi_0   : axi_mmio（CPUのAXI4-Lite MMIO）
   └─ mem0    : mem（共有の2ポートBRAM）
 ```

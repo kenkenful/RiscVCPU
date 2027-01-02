@@ -21,7 +21,7 @@ for cpu in ${*:-3 4 5 6 7 8 9 9_2 10 11 12 13 14}; do
             9|9_2|10|13) sources+=("$dir/mem.sv"); defines+=(-DUNIFIED_MEMORY) ;;
         esac
         case "$cpu" in
-            10|11|12|13) defines+=(-DCSR_EXCEPTIONS) ;;
+            10|11|12|13) sources+=("$dir/clint.sv"); defines+=(-DCSR_EXCEPTIONS) ;;
         esac
         if [[ $cpu == 13 ]]; then
             defines+=(-DCPU13)

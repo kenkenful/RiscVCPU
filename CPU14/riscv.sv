@@ -9,6 +9,10 @@ module riscv #(
 ) (
     input wire clk,
     input wire reset,
+    input wire timer_pending,
+    input wire [31:0] timer_read_word,
+    output wire timer_write,
+    output wire [31:0] timer_addr, timer_wdata,
     input wire clock_enable,
     output wire uart_en,
     output wire [7:0] uart_tx_data,
@@ -1054,34 +1058,14 @@ module riscv #(
         endcase
     end
 
-    // MTIPは「割り込みを受け付けた記録」ではなく、タイマー比較による保留状態です。
-    wire timer_pending = (mtime >= mtimecmp);
-    reg [63:0] mtime = 0;
-    reg [63:0] mtimecmp = 0;
     // 予約は単一CPU・専用RAMを対象とします。外部DMA等の書き込みは監視していません。
     reg reservation_valid = 0;
     reg [31:0] reservation_reg = 0;
 
-    // RV32では64ビットタイマーを下位・上位の2ワードに分けて読み書きします。
-    // mtimeは割り込み許可に関係なく進み、ソフトウェアからの書き込みを優先します。
-    always_ff @(posedge clk) begin
-        if (reset) begin
-            mtime <= 0;
-            mtimecmp <= 0;
-        end else if (clock_enable) begin
-            mtime <= mtime + 1;
-            if (is_store && ex_fire && !is_exception) begin
-                case (alu_out)
-                    MTIME_ADDR: mtime <= {mtime[63:32], store_data};
-                    MTIME_ADDR + 4: mtime <= {store_data, mtime[31:0]};
-                    MTIMECMP_ADDR: mtimecmp[31:0] <= store_data;
-                    MTIMECMP_ADDR + 4: mtimecmp[63:32] <= store_data;
-                    default: begin
-                    end
-                endcase
-            end
-        end
-    end
+
+    assign timer_write = timer_mmio && is_store && ex_fire && !is_exception;
+    assign timer_addr = alu_out;
+    assign timer_wdata = store_data;
 
     // CSRの状態保持。例外進入・割り込み進入・MRET・CSR書き込みの順に処理します。
     csr_reg_t csr_reg = 0;
@@ -1171,10 +1155,7 @@ module riscv #(
     // 通常ロードとタイマーMMIOの返却値を選びます。CSR・AMOの返却経路は別に扱います。
     always_comb begin
         if (is_load) begin
-            if (alu_out == MTIME_ADDR) write_back_data = mtime[31:0];
-            else if (alu_out == MTIME_ADDR + 4) write_back_data = mtime[63:32];
-            else if (alu_out == MTIMECMP_ADDR) write_back_data = mtimecmp[31:0];
-            else if (alu_out == MTIMECMP_ADDR + 4) write_back_data = mtimecmp[63:32];
+            if (timer_mmio) write_back_data = timer_read_word;
             else if (mmio_access) write_back_data = extend_load(mmio_rdata, rmem);
             else write_back_data = load_data;
         end else write_back_data = alu_out;

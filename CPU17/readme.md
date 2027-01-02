@@ -2,6 +2,9 @@
 
 **概要**　マルチサイクル RV32IM＋CSR、アトミック命令（AMO・LR/SC）、CLINT配置のマシンタイマー・UART割り込み、microSDブート・128 MiB DDR2（キャッシュ付き）。
 
+マシンタイマーは `clint.sv` にあり、`top.v` でCPU本体に接続します。
+UART割り込みは `uart_irq_gateway.sv` が立ち上がりを保持し、CPUが割り込みを受理すると解除します。
+
 CPU15のマルチサイクルCPUとSDブートをベースに、DDR2向けのBRAMキャッシュを追加しました。
 リセット後は起動用BRAMの`0x0000_0000`から実行します。
 `boot.c`がオンボードmicroSDからRAWバイナリを読み出し、AXI InterconnectとMIGを

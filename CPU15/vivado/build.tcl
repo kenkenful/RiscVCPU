@@ -17,7 +17,7 @@ if {![file exists $root/CPU15/soft/boot.hex]} { error "Run CPU15/soft/make first
 create_project cpu15 $build_dir -part xc7a${model}csg324-1
 set_property board_part $board [current_project]
 add_files -norecurse [list $root/CPU15/vivado/cpu15_bd.v $root/CPU15/top.v \
-    $root/CPU15/mem.sv $root/CPU15/riscv.sv $root/CPU15/define.sv \
+    $root/CPU15/mem.sv $root/CPU15/riscv.sv $root/CPU15/clint.sv $root/CPU15/define.sv \
     $root/CPU15/axi_mmio.sv $root/CPU15/mdiv.sv $root/CPU15/soft/boot.hex]
 set_property file_type {Memory Initialization Files} [get_files */boot.hex]
 add_files -fileset constrs_1 -norecurse $root/CPU15/vivado/nexys_a7.xdc

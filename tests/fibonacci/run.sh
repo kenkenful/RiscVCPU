@@ -37,6 +37,9 @@ PY
             3|4|5|6|7|8|9|9_2|10|11|12|13) ;;
             *) printf 'Unsupported CPU: %s\n' "$cpu" >&2; exit 1 ;;
         esac
+        case "$cpu" in
+            10|11|12|13) sources+=("CPU$cpu/clint.sv") ;;
+        esac
         defines=("-DCPU_LABEL=\"$cpu\"")
         if [[ $cpu == 11 || $cpu == 12 ]]; then defines+=(-DNATIVE_EXCEPTIONS -DCPU11_LAYOUT); fi
         if [[ $cpu == 9 || $cpu == 9_2 || $cpu == 10 || $cpu == 13 ]]; then

@@ -187,10 +187,10 @@ module tb_sd_ddr;
         cycle <= cycle + 1;
         if (dut.riscv_0.interrupt_take) begin
             if (timer_tasks && timer_irqs != 0 &&
-                (dut.riscv_0.mtime - last_irq_time < timer_period - 128 ||
-                 dut.riscv_0.mtime - last_irq_time > timer_period + 128))
+                (dut.clint_0.mtime - last_irq_time < timer_period - 128 ||
+                 dut.clint_0.mtime - last_irq_time > timer_period + 128))
                 $fatal(1, "Timer interrupt outside the expected period");
-            last_irq_time <= dut.riscv_0.mtime;
+            last_irq_time <= dut.clint_0.mtime;
             timer_irqs <= timer_irqs + 1;
         end
         if (ddr_fetch && dut.mmio_ready) cpu_fetches <= cpu_fetches + 1;

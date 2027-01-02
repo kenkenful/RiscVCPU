@@ -100,7 +100,22 @@ module top #(
     wire [31:0] mmio_addr, mmio_wdata, mmio_rdata;
     wire [3:0] mmio_wstrb;
 
+    // CPUコアとタイマーの間のMMIO・割り込み信号。
+    wire timer_pending, timer_write;
+    wire [31:0] timer_addr, timer_wdata, timer_read_word;
+
+    clint clint_0 (
+        .clk(clk), .reset(reset), .run(1'b1),
+        .req_write(timer_write), .req_addr(timer_addr), .req_wdata(timer_wdata),
+        .req_rdata(timer_read_word), .timer_pending(timer_pending)
+    );
+
     riscv #(.AXI_MMIO(AXI_MMIO)) riscv_0 (
+        .timer_pending(timer_pending),
+        .timer_write(timer_write),
+        .timer_addr(timer_addr),
+        .timer_wdata(timer_wdata),
+        .timer_read_word(timer_read_word),
         .mmio_valid(mmio_valid),
         .mmio_write(mmio_write),
         .mmio_addr(mmio_addr),

@@ -8,7 +8,14 @@ module riscv #(
 )(
       clk,
       reset,
-      uart_irq,
+      timer_pending,
+      timer_run,
+      timer_write,
+      timer_addr,
+      timer_wdata,
+      timer_read_word,
+      external_irq_pending,
+      external_irq_ack,
       uart_en,
       uart_tx_data,
       ddr_fault,
@@ -30,7 +37,8 @@ module riscv #(
 
     input wire clk;             // CPUクロック
     input wire reset;           // High有効の同期リセット
-    input wire uart_irq;        // AXI UART Liteと同じクロックの割り込み入力
+    input wire external_irq_pending;
+    output wire external_irq_ack;
     // 直接UART用の送信パルスと送信バイト。AXI UARTへの要求はmmio_*を使う。
     output reg uart_en;
     output reg [7:0] uart_tx_data;
@@ -195,13 +203,9 @@ module riscv #(
     // timer_pendingは比較結果、timer_irqは現在のモードと割り込み許可を加味した要求。
     csr_reg_t csr_reg;
     reg [1:0] curr_cpu_mode;
-    reg [63:0] mtime, mtimecmp;
-    wire timer_pending = mtime >= mtimecmp;
-    reg uart_irq_q, uart_pending;
-    wire uart_irq_edge = uart_irq && !uart_irq_q;
     wire interrupts_enabled = curr_cpu_mode != MACHINE_MODE || csr_reg.mstatus.mie;
     wire timer_irq = timer_pending && csr_reg.mie.mtie && interrupts_enabled;
-    wire external_irq = uart_pending && csr_reg.mie.meie && interrupts_enabled;
+    wire external_irq = external_irq_pending && csr_reg.mie.meie && interrupts_enabled;
     wire irq_pending = external_irq || timer_irq;
     wire [3:0] interrupt_code = external_irq ? MACHINE_EXTERNAL_INTERRUPT : 4'(MACHINE_TIMER_INTERRUPT);
 
@@ -715,19 +719,7 @@ module riscv #(
     wire interrupt_take = active && state == FETCH && irq_pending;
     wire [31:0] trap_vector = {csr_reg.mtvec.base_addr, 2'b00}; // trap_vector は、例外・割り込みのジャンプ先を求めるためのベースアドレス。CPU17では mtvec のベース部分に下位2ビットの 00 を付けて作る。
 
-    // UARTの立ち上がりを保持し、外部割り込みを受理したときに消去する。
-    always_ff @(posedge clk) begin
-        if (reset) begin
-            uart_irq_q <= 0;
-            uart_pending <= 0;
-        end else begin
-            uart_irq_q <= uart_irq;
-            if (uart_irq_edge)
-                uart_pending <= 1;
-            else if (interrupt_take && external_irq)
-                uart_pending <= 0;
-        end
-    end
+    assign external_irq_ack = interrupt_take && external_irq;
 
     // csr_oldは現在のCSR値、csr_newは命令で計算した更新値。
     // csr_sourceはrs1の値、または即値形式ならrs1フィールドをゼロ拡張した値。
@@ -741,7 +733,7 @@ module riscv #(
             MEPC_ADDR:    csr_old = csr_reg.mepc;
             MCAUSE_ADDR:  csr_old = csr_reg.mcause;
             MTVAL_ADDR:   csr_old = csr_reg.mtval;
-            MIP_ADDR:     csr_old = {20'b0, uart_pending, 3'b0, timer_pending, 7'b0};
+            MIP_ADDR:     csr_old = {20'b0, external_irq_pending, 3'b0, timer_pending, 7'b0};
             default:      csr_old = 0;
         endcase
         case (funct3[1:0])
@@ -786,34 +778,15 @@ module riscv #(
         end
     end
 
-    // RV32から64ビットタイマーを扱えるよう、アドレスに応じて上下32ビットを選ぶ。
-    reg [31:0] timer_read_word;
-    always_comb begin
-        case (result)
-            CLINT_MTIME_ADDR:       timer_read_word = mtime[31:0];
-            CLINT_MTIME_ADDR + 4:   timer_read_word = mtime[63:32];
-            CLINT_MTIMECMP_ADDR:    timer_read_word = mtimecmp[31:0];
-            default:          timer_read_word = mtimecmp[63:32];
-        endcase
-    end
+    input wire timer_pending;
+    input wire [31:0] timer_read_word;
+    output wire timer_run, timer_write;
+    output wire [31:0] timer_addr, timer_wdata;
 
-    always_ff @(posedge clk) begin
-        if (reset) begin
-            mtime <= 0;
-            mtimecmp <= 0;
-        end else if (active) begin
-            mtime <= mtime + 1;
-            if (memory_done && saved_timer && |saved_wmem) begin
-                case (result)
-                    CLINT_MTIME_ADDR:       mtime <= {mtime[63:32], saved_store_data};
-                    CLINT_MTIME_ADDR + 4:   mtime <= {saved_store_data, mtime[31:0]};
-                    CLINT_MTIMECMP_ADDR:    mtimecmp[31:0] <= saved_store_data;
-                    CLINT_MTIMECMP_ADDR+4:  mtimecmp[63:32] <= saved_store_data;
-                    default: begin end
-                endcase
-            end
-        end
-    end
+    assign timer_run = active;
+    assign timer_write = memory_done && saved_timer && |saved_wmem;
+    assign timer_addr = result;
+    assign timer_wdata = saved_store_data;
 
     // 命令の状態遷移。DDRエラーと例外・割り込みの処理を通常の状態遷移より優先する。
     always_ff @(posedge clk) begin

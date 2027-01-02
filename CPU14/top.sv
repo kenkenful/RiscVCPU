@@ -102,6 +102,16 @@ module top #(
     typedef enum logic [1:0] {DATA_ACCESS, FETCH, STEP, FAULT} state_t;
     state_t state;
     wire clock_enable = state == STEP && !cpu_reset;  // STEPの間だけCPUのパイプライン更新を許可する。 クロック自体は停止しない。
+    // CPUコアとタイマーの間のMMIO・割り込み信号。
+    wire timer_pending, timer_write;
+    wire [31:0] timer_addr, timer_wdata, timer_read_word;
+
+    clint clint_0 (
+        .clk(clk), .reset(cpu_reset), .run(clock_enable),
+        .req_write(timer_write), .req_addr(timer_addr), .req_wdata(timer_wdata),
+        .req_rdata(timer_read_word), .timer_pending(timer_pending)
+    );
+
     riscv #(.AXI_MMIO(AXI_MMIO)) riscv_0 (.reset(cpu_reset), .*);
 
     wire atomic_access = dmem_atomic_read || dmem_atomic_write;

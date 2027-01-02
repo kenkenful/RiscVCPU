@@ -317,9 +317,9 @@ module tb_regression;
 
         setup(s_inst(0,2),32'h20000040,123);
         run_to_trap(3,4);
-        check(dut.riscv_0.mtimecmp === 123,"timer MMIO store");
+        check(dut.clint_0.mtimecmp === 123,"timer MMIO store");
         setup(i_inst(0,2,7'h03),32'h20000040,0);
-        dut.riscv_0.mtimecmp = 123;
+        dut.clint_0.mtimecmp = 123;
         run_to_trap(3,4);
         check(dut.riscv_0.regfile[3] === 123,"timer MMIO load");
         for (integer vect=0;vect<2;vect=vect+1) begin
@@ -343,31 +343,31 @@ module tb_regression;
         setup(32'h00000013,0,0);
         begin
             reg [63:0] before_time;
-            before_time = dut.riscv_0.mtime;
+            before_time = dut.clint_0.mtime;
             tick(); tick();
-            check(dut.riscv_0.mtime === before_time+2,"mtime runs with interrupts disabled");
+            check(dut.clint_0.mtime === before_time+2,"mtime runs with interrupts disabled");
         end
         setup(32'h344021f3,0,0); // csrrs x3,mip,x0
-        dut.riscv_0.mtime = 10; dut.riscv_0.mtimecmp = 5;
+        dut.clint_0.mtime = 10; dut.clint_0.mtimecmp = 5;
         run_to_trap(3,4);
         check(dut.riscv_0.regfile[3] === 32'h80,"MTIP pending while disabled");
         setup(32'h344021f3,0,0);
-        dut.riscv_0.mtime = 10; dut.riscv_0.mtimecmp = 100;
+        dut.clint_0.mtime = 10; dut.clint_0.mtimecmp = 100;
         run_to_trap(3,4);
         check(dut.riscv_0.regfile[3] === 0,"MTIP clears when compare is in future");
         setup(32'h3440d1f3,0,0); // csrrwi x3,mip,1 cannot change hardware pending
-        dut.riscv_0.mtime = 10; dut.riscv_0.mtimecmp = 5;
+        dut.clint_0.mtime = 10; dut.clint_0.mtimecmp = 5;
         run_to_trap(3,4);
         check(dut.riscv_0.regfile[3] === 32'h80,"MIP write preserves hardware pending");
         setup(s_inst(0,2),32'h20000044,32'h12345678);
         run_to_trap(3,4);
-        check(dut.riscv_0.mtimecmp === 64'h1234567800000000,"mtimecmp high word write");
+        check(dut.clint_0.mtimecmp === 64'h1234567800000000,"mtimecmp high word write");
         setup(i_inst(0,2,7'h03),32'h20000044,0);
-        dut.riscv_0.mtimecmp = 64'h123456789abcdef0;
+        dut.clint_0.mtimecmp = 64'h123456789abcdef0;
         run_to_trap(3,4);
         check(dut.riscv_0.regfile[3] === 32'h12345678,"mtimecmp high word read");
         setup(i_inst(0,2,7'h03),32'h20000024,0);
-        dut.riscv_0.mtime = 64'h8765432100000000;
+        dut.clint_0.mtime = 64'h8765432100000000;
         run_to_trap(3,4);
         check(dut.riscv_0.regfile[3] === 32'h87654321,"mtime high word read");
         setup(32'h300091f3,32'hffffffff,0); // csrrw x3,mstatus,x1
@@ -399,7 +399,7 @@ module tb_regression;
         dut.riscv_0.curr_cpu_mode = 0;
         dut.riscv_0.csr_reg.mie.mtie = 1;
         dut.riscv_0.csr_reg.mstatus.mie = 0;
-        dut.riscv_0.mtimecmp = 0;
+        dut.clint_0.mtimecmp = 0;
         repeat (2) tick();
         tick();
         while (!dut.riscv_0.csr_reg.mcause.interrupt) tick();
@@ -416,7 +416,7 @@ module tb_regression;
         setup(32'h00c001ef,`DATA_BASE,5); // jal x3,+12
         dut.riscv_0.csr_reg.mie.mtie = 1;
         dut.riscv_0.csr_reg.mstatus.mie = 1;
-        dut.riscv_0.mtimecmp = 0;
+        dut.clint_0.mtimecmp = 0;
         repeat (2) tick();
         tick();
         while (!dut.riscv_0.csr_reg.mcause.interrupt) tick();
