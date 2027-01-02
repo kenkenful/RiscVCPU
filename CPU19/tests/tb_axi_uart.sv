@@ -24,13 +24,22 @@ module tb_sd_ddr;
     top dut (.*);
 
     localparam [31:0] SD_LBA = 23;
-    reg [7:0] image [0:16383];
-    // Model the first 64 KiB and the last word of the 128 MiB DDR region.
-    reg [31:0] ddr [0:16384];
+    reg [7:0] image [0:262143];
+    bit os_boot;
+    localparam integer OS_DDR_WORD = 16385;
+    localparam integer DISK_DDR_WORD = OS_DDR_WORD + 262144;
+    string os_commands = "hello\015readfile\015writefile\015readfile\015";
+    string os_uart = "";
+    integer os_prompt_count = 0;
+    reg [7:0] previous_uart = 0;
+    // Test windows cover low DDR, the last word, and the OS and disk regions.
+    reg [31:0] ddr [0:DISK_DDR_WORD+262143];
 
     function automatic integer ddr_word(input [31:0] addr);
         if (addr[31:16] == 16'h8000) return int'(addr[15:2]);
         if (addr == 32'h87fffffc) return 16384;
+        if (os_boot && addr[31:20] == 12'h802) return OS_DDR_WORD + int'(addr[19:2]);
+        if (os_boot && addr[31:20] == 12'h87e) return DISK_DDR_WORD + int'(addr[19:2]);
         $fatal(1, "Unexpected DDR model address %h", addr);
         return 0;
     endfunction
@@ -110,8 +119,15 @@ module tb_sd_ddr;
         end
     endtask
 
+    function automatic bit uart_contains(input string fragment);
+        for (integer i = 0; i <= os_uart.len()-fragment.len(); i = i+1)
+            if (os_uart.substr(i, i+fragment.len()-1) == fragment) return 1;
+        return 0;
+    endfunction
+
     initial begin
         integer fd;
+        os_boot = $test$plusargs("OS_BOOT");
         timer_tasks = $test$plusargs("TIMER_TASKS");
         if (timer_tasks) begin
             if (!$value$plusargs("TIMER_PERIOD=%d", timer_period) || timer_period < 128)
@@ -123,11 +139,12 @@ module tb_sd_ddr;
             expected_uart = {boot_uart, UART_TEST_INPUT};
         end
         if ($value$plusargs("DDR_ERROR=%d", error_mode)) begin end
-        fd = $fopen("test.sd.bin", "rb");
+        fd = $fopen(os_boot ? "os.sd.bin" : "test.sd.bin", "rb");
         image_size = $fread(image, fd);
         $fclose(fd);
         if (image_size <= 0 || (timer_tasks && image_size < 513)) $fatal(1, "Unexpected SD image size");
         for (integer i = 0; i <= 16384; i = i + 1) ddr[i] = 0;
+        if (os_boot) ddr[DISK_DDR_WORD+262143] = 32'hdeadbeef;
         repeat (3) @(negedge clk);
         reset = 0;
         if (error_mode == 3) begin
@@ -156,7 +173,20 @@ module tb_sd_ddr;
         repeat (12) @(negedge clk);
         ddr_ready = 1;
 
-        if (error_mode == 3) begin
+        if (os_boot) begin
+            wait (os_prompt_count >= 1);
+            @(negedge clk);
+            uart_rx_available = os_commands.len();
+            wait (os_prompt_count >= 5);
+            if (!uart_contains("Hello world from shell!") ||
+                !uart_contains("Can you see me?") || !uart_contains("Hello from shell!") ||
+                uart_rx_index != os_commands.len() || blocks != (image_size+511)/512 ||
+                ddr[DISK_DDR_WORD+128] !== 32'h6c6c6548 ||
+                ddr[DISK_DDR_WORD+262143] !== 0)
+                $fatal(1, "OS shell or RAM disk verification failed");
+            $display("PASS: SD boot, UART SBI, upstream shell and VirtIO readfile/writefile");
+            $finish;
+        end else if (error_mode == 3) begin
             wait (dut.riscv_0.pc == 64);
             if (dut.riscv_0.regfile[3] !== 10 || dut.riscv_0.regfile[4] !== 15 ||
                 dut.riscv_0.regfile[5] !== 0 || dut.riscv_0.regfile[6] !== 5 ||
@@ -167,8 +197,7 @@ module tb_sd_ddr;
                 $fatal(1, "Incorrect cached atomics, loads, or AXI read count");
             $display("PASS: DDR AMO, LR/SC, read hit, byte store and FENCE.I");
             $finish;
-        end
-        if (error_mode == 0) begin
+        end else if (error_mode == 0) begin
             // DDRの初回フェッチを待ち、起動コードが.bssとタスクスタックを使う前に転送を検査する。
             wait (fetches != 0);
             for (integer i = 0; i < image_size; i = i + 1)
@@ -192,33 +221,34 @@ module tb_sd_ddr;
                 if (uart_rx_index != 4 || uart_traps != 3)
                     $fatal(1, "Expected all RX bytes and three external interrupts");
                 $display("PASS: UART TX-empty interrupt and two RX bursts echoed from the handler");
-                $finish;
+            end else begin
+                wait (uart_count == expected_uart.len());
+                if (blocks != (image_size+511)/512)
+                    $fatal(1, "Wrong number of SD sectors");
+                if (timer_irqs != 8)
+                    $fatal(1, "Expected eight timer interrupts, got %0d", timer_irqs);
+                if (cpu_fetches <= fetches)
+                    $fatal(1, "Expected DDR instruction fetches to hit in cache");
+                $display("PASS: SD boot and three rounds of task switching (timer IRQs: %0d, DDR fetches: %0d AXI, %0d CPU)",
+                         timer_irqs, fetches, cpu_fetches);
             end
-            wait (uart_count == expected_uart.len());
-            if (blocks != (image_size+511)/512)
-                $fatal(1, "Wrong number of SD sectors");
-            if (timer_tasks && timer_irqs != 8)
-                $fatal(1, "Expected eight timer interrupts, got %0d", timer_irqs);
-
-            if (cpu_fetches <= fetches)
-                $fatal(1, "Expected DDR instruction fetches to hit in cache");
-            $display("PASS: SD boot and three rounds of task switching (timer IRQs: %0d, DDR fetches: %0d AXI, %0d CPU)",
-                     timer_irqs, fetches, cpu_fetches);
+            $finish;
+        end else begin
+            wait (ddr_fault);
+            repeat (10) @(negedge clk);
+            if (m_axi_arvalid || m_axi_awvalid || dut.riscv_0.active)
+                $fatal(1, "CPU did not stop on DDR AXI error");
+            case (error_mode)
+                4: $display("PASS: DDR fetch error halts CPU");
+                1: $display("PASS: DDR write error halts CPU");
+                2: $display("PASS: DDR data read error halts CPU");
+            endcase
             $finish;
         end
-        wait (ddr_fault);
-        repeat (10) @(negedge clk);
-        if (m_axi_arvalid || m_axi_awvalid || dut.riscv_0.active)
-            $fatal(1, "CPU did not stop on DDR AXI error");
-        case (error_mode)
-            4: $display("PASS: DDR fetch error halts CPU");
-            1: $display("PASS: DDR write error halts CPU");
-            2: $display("PASS: DDR data read error halts CPU");
-        endcase
-        $finish;
     end
     initial begin
-        repeat (1000000) @(negedge clk);
+        @(negedge clk);
+        repeat (os_boot ? 100000000 : 1000000) @(negedge clk);
         $fatal(1, "Timeout PC=%h UART bytes=%0d", dut.riscv_0.pc, uart_count);
     end
 
@@ -268,34 +298,43 @@ module tb_sd_ddr;
                     32'h44a00068: sd_transfer(wdata[7:0]);
                     32'h4060000c: uart_irq_enabled <= wdata[4];
                     32'h40600004: begin
-                        if (!timer_tasks && uart_count >= boot_uart.len() &&
-                            (dut.riscv_0.csr_reg.mstatus.mie ||
-                             dut.riscv_0.csr_reg.mcause !== 32'h8000000b))
-                            $fatal(1, "UART echo outside external interrupt handler");
-                        // 行の先頭でSPを確認し、別スタックへの切り替えと同じSPへの復帰を検証する。
-                        if (timer_tasks && error_mode == 0 && uart_count >= boot_uart.len() &&
-                            (uart_count - boot_uart.len()) % TASK_LINE_BYTES == 0) begin
-                            integer line, task_index;
-                            line = (uart_count - boot_uart.len()) / TASK_LINE_BYTES;
-                            task_index = line % TASK_COUNT;
-                            if (timer_tasks && timer_irqs != line)
-                                $fatal(1, "Task changed outside the timer schedule");
-                            if (line < TASK_COUNT) begin
-                                if (dut.riscv_0.regfile[2][3:0] !== 0 ||
-                                    dut.riscv_0.regfile[2] < 32'h80000000 ||
-                                    dut.riscv_0.regfile[2] >= 32'h80004000)
-                                    $fatal(1, "Invalid DDR task stack pointer");
-                                for (integer earlier = 0; earlier < task_index; earlier = earlier + 1)
-                                    if (task_sp[earlier] == dut.riscv_0.regfile[2])
-                                        $fatal(1, "Task stack was reused");
-                                task_sp[task_index] <= dut.riscv_0.regfile[2];
-                            end else if (task_sp[task_index] !== dut.riscv_0.regfile[2])
-                                $fatal(1, "Task did not resume on its own stack");
+                        if (os_boot) begin
+                            $write("%c", wdata[7:0]);
+                            if (wdata[7:0] == 10) $fflush();
+                            os_uart = $sformatf("%s%c", os_uart, wdata[7:0]);
+                            if (previous_uart == ">" && wdata[7:0] == " ")
+                                os_prompt_count <= os_prompt_count + 1;
+                            previous_uart <= wdata[7:0];
+                        end else begin
+                            if (!timer_tasks && uart_count >= boot_uart.len() &&
+                                (dut.riscv_0.csr_reg.mstatus.mie ||
+                                 dut.riscv_0.csr_reg.mcause !== 32'h8000000b))
+                                $fatal(1, "UART echo outside external interrupt handler");
+                            // 行の先頭でSPを確認し、別スタックへの切り替えと同じSPへの復帰を検証する。
+                            if (timer_tasks && error_mode == 0 && uart_count >= boot_uart.len() &&
+                                (uart_count - boot_uart.len()) % TASK_LINE_BYTES == 0) begin
+                                integer line, task_index;
+                                line = (uart_count - boot_uart.len()) / TASK_LINE_BYTES;
+                                task_index = line % TASK_COUNT;
+                                if (timer_tasks && timer_irqs != line)
+                                    $fatal(1, "Task changed outside the timer schedule");
+                                if (line < TASK_COUNT) begin
+                                    if (dut.riscv_0.regfile[2][3:0] !== 0 ||
+                                        dut.riscv_0.regfile[2] < 32'h80000000 ||
+                                        dut.riscv_0.regfile[2] >= 32'h80004000)
+                                        $fatal(1, "Invalid DDR task stack pointer");
+                                    for (integer earlier = 0; earlier < task_index; earlier = earlier + 1)
+                                        if (task_sp[earlier] == dut.riscv_0.regfile[2])
+                                            $fatal(1, "Task stack was reused");
+                                    task_sp[task_index] <= dut.riscv_0.regfile[2];
+                                end else if (task_sp[task_index] !== dut.riscv_0.regfile[2])
+                                    $fatal(1, "Task did not resume on its own stack");
+                            end
+                            if (wdata[7:0] !== expected_uart[uart_count])
+                                $fatal(1, "Unexpected UART byte %h at %0d", wdata[7:0], uart_count);
+                            if (uart_count == 0 && dut.riscv_0.pc >= 32'h4000)
+                                $fatal(1, "Boot message should execute in BRAM");
                         end
-                        if (wdata[7:0] !== expected_uart[uart_count])
-                            $fatal(1, "Unexpected UART byte %h at %0d", wdata[7:0], uart_count);
-                        if (uart_count == 0 && dut.riscv_0.pc >= 32'h4000)
-                            $fatal(1, "Boot message should execute in BRAM");
                         uart_count <= uart_count + 1;
                     end
                     default: $fatal(1, "Unexpected AXI write %h", awaddr);
@@ -316,7 +355,7 @@ module tb_sd_ddr;
                     if ((error_mode == 4 && ddr_fetch) || (error_mode == 2 && !ddr_fetch))
                         m_axi_rresp <= 2'b10;
                     if (ddr_fetch) begin
-                        if (fetches == 0 && araddr != 32'h80000000)
+                        if (fetches == 0 && araddr != (os_boot ? 32'h80200000 : 32'h80000000))
                             $fatal(1, "Wrong DDR entry point");
                         fetches <= fetches + 1;
                     end else data_reads <= data_reads + 1;
@@ -324,7 +363,8 @@ module tb_sd_ddr;
                     32'h40600000: begin
                         if (uart_rx_index >= uart_rx_available)
                             $fatal(1, "UART RX FIFO underflow");
-                        m_axi_rdata <= {24'b0, UART_TEST_INPUT[31-8*uart_rx_index-:8]};
+                        if (os_boot) m_axi_rdata <= os_commands[uart_rx_index];
+                        else m_axi_rdata <= {24'b0, UART_TEST_INPUT[31-8*uart_rx_index-:8]};
                         uart_rx_index <= uart_rx_index + 1;
                     end
                     32'h40600008: m_axi_rdata <= {31'b0, uart_rx_index < uart_rx_available};

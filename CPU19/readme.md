@@ -2,6 +2,87 @@
 
 **概要**　マルチサイクル RV32IMA＋S/Uモード・Sv32、アトミック命令（AMO・LR/SC）、単一hart用CLINT（タイマー・ソフトウェア割り込み）、UART割り込み、microSDブート・128 MiB DDR2（キャッシュ付き）。
 
+## operating-system-in-1000-linesの起動手順
+
+### 1. OSとブートローダーをビルドする
+
+RiscVCPUリポジトリのルートから実行します。
+上流のソースを取得済みなら `git clone` は省略できます。
+
+```sh
+git clone https://github.com/nuta/operating-system-in-1000-lines.git CPU19/operating-system-in-1000-lines
+SD_BOOT_LBA=0 bash CPU19/soft/build_os.sh
+```
+
+Clang、RV32向けGCCとGNU binutils、GNU tarを使います。ツールの場所は `CLANG` と
+`RISCV_GCC` で指定できます。上流ソースの場所と出力先はスクリプトの第1・第2引数で
+指定でき、既定の出力先は `CPU19/soft/os-build/` です。
+
+| 生成物 | 用途 |
+| --- | --- |
+| `CPU19/soft/os-build/os.sd.bin` | SDカードへ書き込むRAWイメージ。カーネルと `disk.tar` を含みます。 |
+| `CPU19/soft/os-build/boot.hex` | FPGAの起動用BRAMに組み込む、同じSDイメージ用のローダーです。 |
+
+`os.sd.bin` はカーネルの直後を512バイト境界にそろえてから `disk.tar` を配置します。
+ローダーはカーネルをDDRの `0x8020_0000`、アーカイブをRAMディスクの先頭
+`0x87e0_0000` にコピーします。RAMディスクの残りをゼロで初期化し、
+MモードのUART用SBIと例外委譲を設定してから `mret` でSモードのカーネルを起動します。
+
+### 2. microSDカードに書き込む
+
+```sh
+lsblk -o NAME,SIZE,MODEL,TRAN,MOUNTPOINTS
+```
+
+容量とモデルから対象カードを特定し、マウント中のパーティションがあればアンマウントします。
+以下の `/dev/sdX` はSDカード**全体**のデバイス名に置き換えてください。
+**LBA 0に書き込むと、カードの既存パーティション情報が上書きされます。**
+
+```sh
+sudo dd if=CPU19/soft/os-build/os.sd.bin of=/dev/sdX \
+    bs=512 seek=0 conv=sync,notrunc,fsync status=progress
+```
+
+`seek` は512バイト単位で、ビルド時の `SD_BOOT_LBA` に合わせます。
+
+### 3. FPGAを書き込んで起動する
+
+VivadoにDigilentの `board_files` ディレクトリ、新規ビルド先、
+Nexys A7の型番（`100t` または `50t`）、手順1の `boot.hex` を指定します。
+次はNexys A7-100Tの例です。
+
+```sh
+vivado -mode batch -source CPU19/vivado/build.tcl -tclargs \
+    /path/to/board_files /tmp/cpu19-os-nexys 100t CPU19/soft/os-build/boot.hex
+```
+
+生成される `/tmp/cpu19-os-nexys/cpu19.runs/impl_1/system_wrapper.bit` を使います。
+microSDカードをオンボードスロットに挿し、USB-UART端末を **115200 baud、8N1、
+フロー制御なし、ローカルエコーOFF** で開いてから、JTAGでビットストリームを書き込みます。
+
+### 4. UARTでシェルとファイル操作を確認する
+
+`BOOT: SD to DDR complete` の後、VirtIOディスク容量とファイル名が表示され、
+シェルの `>` が出ます。端末のEnterはCRを送るように設定してください。
+
+```text
+> hello
+Hello world from shell!
+> readfile
+Can you see me? Ah, there you are! You've unlocked the achievement "Virtio Newbie!"
+> writefile
+wrote 2560 bytes to disk
+> readfile
+Hello from shell!
+```
+
+`readfile` と `writefile` は、上流のサンプルから生成したアーカイブにある `hello.txt` を対象にします。
+再起動すると、RAMディスクはSD上の元のアーカイブから初期化されます。
+
+SD、DDR、UARTをモデル化した起動テストは `bash CPU19/tests/run_os.sh` で実行できます。
+Verilatorを使う場合は `VERILATOR=verilator bash CPU19/tests/run_os.sh` と指定します。
+
+
 ## SモードとSv32
 
 `riscv.sv` にSモード、Sモード用CSR、`sret`、`medeleg` と `mideleg` を実装しています。
@@ -50,16 +131,29 @@ S/U遷移・Sv32テストを実行できます。
 bash CPU19/tests/run.sh
 ```
 
-このOSをNexys A7で起動するには、別途UART用のSBI、
-Sモードへのブート処理、およびQEMU用VirtIOの扱いを決める必要があります。
+### DDRを使うVirtIOブロックデバイス
 
+外部プロジェクト [`operating-system-in-1000-lines`](https://github.com/nuta/operating-system-in-1000-lines)
+のポーリング式ドライバに合わせ、`virtio.sv` を `top.v` に接続しています。
 
-CPU17をベースに、MモードCSRの `mhartid`（読み取り専用、hart ID 0）と
-`mscratch`（32ビット読み書き可能、リセット時0）を追加しました。
+| 物理アドレス | 用途 |
+| --- | --- |
+| `0x1000_1000〜0x1000_1fff` | Legacy VirtIO MMIO v1。S/Mモードのワードアクセスで操作します。 |
+| `0x87e0_0000〜0x87ef_ffff` | DDR上のRAMディスク。1 MiB、512バイト×2048セクタです。 |
+
+キュー0は16エントリです。ドライバが通知レジスタに書くと、デバイスはDDR上の
+記述子を読み、1要求につき512バイトを読み書きし、ステータスとUsed Ringを更新します。
+通知の書き込みは処理が終わるまで待機します。CPU、MMU、VirtIOは同じDDRキャッシュを
+使い、VirtIOが書き込んだワードも既存のキャッシュ無効化処理の対象になります。
+読み書きと完了ポーリングは `bash CPU19/tests/run.sh` で検証できます。
+
+## メモリマップと周辺回路
+
+CPU18から引き継いだMモードCSRの `mhartid`（読み取り専用、hart ID 0）と
+`mscratch`（32ビット読み書き可能、リセット時0）を使えます。
 リセット後は起動用BRAMの`0x0000_0000`から実行します。
 `boot.c`がオンボードmicroSDからRAWバイナリを読み出し、AXI InterconnectとMIGを
-経由してDDR2の`0x8000_0000`にコピーします。転送後は`FENCE.I`を実行し、
-`0x8000_0000`の`_start`へジャンプします。
+経由してDDR2へコピーします。UART割り込みデモは `0x8000_0000` から起動します。
 
 | CPUアドレス | 用途 |
 | --- | --- |
@@ -71,7 +165,7 @@ CPU17をベースに、MモードCSRの `mhartid`（読み取り専用、hart ID
 | `0x2000_bff8` / `0x2000_bffc` | `mtime`（下位 / 上位32ビット） |
 | `0x44a0_0000〜0x44a0_ffff` | AXI Quad SPI、Nexys A7オンボードmicroSD |
 | `0x8000_0000〜0x87ff_ffff` | AXI Interconnectに割り当てるDDR2領域、128 MiB |
-| `0x8000_0000〜0x8000_3fff` | 上のDDR2領域内のアプリとスタック |
+| `0x8000_0000〜0x8000_3fff` | UART割り込みデモのアプリとスタック |
 
 Nexys A7のDDR2全体を `0x8000_0000` からマップします。AXI回帰テストは
 `0x8000_fffc` とDDR末尾の `0x87ff_fffc` で、同じキャッシュインデックスを持つ
@@ -148,7 +242,7 @@ LinuxのDevice Treeでは、PLICを `sifive,plic-1.0.0` に対応する割り込
 `boot.hex` にはSDイメージのバイト数が組み込まれるため、アプリの変更後は
 新しい `boot.hex` でビットストリームを再生成し、同じビルドの `test.sd.bin` を使ってください。
 
-## ビルド
+## UART割り込みデモのビルド
 
 リポジトリのルートから実行します。
 
@@ -164,15 +258,15 @@ Vivado 2024.2のビルド例です。第1引数はDigilentの`board_files`、第
 
 ```sh
 vivado -mode batch -source CPU19/vivado/build.tcl -tclargs \
-    /home/ttt/Desktop/vivado-boards-master/new/board_files /tmp/cpu18-nexys 100t
+    /home/ttt/Desktop/vivado-boards-master/new/board_files /tmp/cpu19-uart-nexys 100t
 ```
 
 スクリプトはCPU19のRTLと`boot.hex`を直接登録し、MIG、AXI Interconnect、UARTと
 SPIを接続します。RTLや`boot.hex`を変更したときは、新しい出力先で再実行できます。
-生成されるビットストリームは`cpu18.runs/impl_1/system_wrapper.bit`です。
+生成されるビットストリームは`cpu19.runs/impl_1/system_wrapper.bit`です。
 [DigilentのVivadoボードファイル](https://github.com/Digilent/vivado-boards)
 
-## 実機
+## UART割り込みデモの実機手順
 
 1. `test.sd.bin`を、SDカードの`SD_BOOT_LBA`（512バイト単位）からRAWで書き込みます。
    `lsblk`で対象デバイスを確認し、カード上のパーティションをアンマウントします。
@@ -209,150 +303,10 @@ PCをNexys A7のUSB-UARTに接続し、シリアル端末を115200 baud、8N1、
 受信文字が一度表示されれば、CPU19がマシン外部割り込みを受けてハンドラ内から送信できています。
 ハンドラは受信FIFOを空になるまで読み、送信FIFOが空になったときの割り込みでは文字を出力しません。
 
-## Linuxイメージ用ローダー
-
-CPU18では、RV32・Mモード・単一hart・MMUなしのLinuxを、microSDからDDRへ転送して起動します。
-以下はLinux 6.12を使う手順です。コマンドはRiscVCPUリポジトリのルートから実行します。
-
-### 1. カーネルのビルド環境を用意する
-
-Ubuntu／DebianのホストPCに、カーネルのビルドとDTBの生成に使うツールをインストールします。
-
-```sh
-sudo apt install git build-essential gcc-riscv64-linux-gnu \
-    bc bison flex libssl-dev libelf-dev device-tree-compiler
-```
-
-`riscv64-linux-gnu-` はクロスツールチェーンの接頭辞です。カーネル設定でRV32を選ぶと、
-コンパイラとリンカにRV32向けのオプションが渡されます。
-`CPU18/linux-cpu18` にLinux 6.12のソースを取得済みなら、次のクローンは省略できます。
-
-```sh
-git clone --depth 1 --branch v6.12 \
-    https://github.com/torvalds/linux.git CPU18/linux-cpu18
-```
-
-### 2. CPU18向けカーネルを設定してビルドする
-
-新規ビルドでは最小設定から始め、UART Liteコンソールと簡易シェルを含むinitramfsを組み込みます。
-`make allnoconfig` は既存の `.config` を作り直します。設定済みの場合は、
-`make allnoconfig` を省略して必要な設定を追加できます。
-
-```sh
-CPU18/initramfs/make
-
-(
-    cd CPU18/linux-cpu18
-    export ARCH=riscv CROSS_COMPILE=riscv64-linux-gnu-
-
-    make allnoconfig
-    scripts/config \
-        -e NONPORTABLE -d ARCH_RV64I -e ARCH_RV32I \
-        -d MMU -e RISCV_M_MODE -d SMP \
-        -d RISCV_ISA_C -d FPU -d RISCV_ISA_V \
-        -e PRINTK -e TTY -e SERIAL_UARTLITE -e SERIAL_UARTLITE_CONSOLE \
-        -e BLK_DEV_INITRD -e BINFMT_ELF_FDPIC -e INITRAMFS_COMPRESSION_NONE \
-        --set-str INITRAMFS_SOURCE ../initramfs/initramfs.list
-    make olddefconfig
-
-    grep -E 'ARCH_RV32I|RISCV_M_MODE|CONFIG_MMU|CONFIG_SMP|RISCV_ISA_C|CONFIG_FPU|RISCV_ISA_V|CLINT_TIMER|SIFIVE_PLIC|SERIAL_UARTLITE' .config
-    make -j"$(nproc)" Image
-    file vmlinux
-)
-```
-
-`.config` で `CONFIG_ARCH_RV32I=y`、`CONFIG_RISCV_M_MODE=y`、
-`# CONFIG_MMU is not set` を確認します。CLINTとPLICは `CONFIG_CLINT_TIMER=y`、
-`CONFIG_SIFIVE_PLIC=y` になります。`file vmlinux` の出力は32ビットRISC-V ELFです。
-SDイメージの入力には `CPU18/linux-cpu18/arch/riscv/boot/Image` を使います。
-[Linux 6.12のRISC-Vカーネル設定](https://github.com/torvalds/linux/blob/v6.12/arch/riscv/Kconfig)
-
-[`initramfs/make`](initramfs/make) は、シェルをRV32IMA・ILP32の位置独立ELFとして
-ビルドします。シェルはカーネルに内蔵され、`/init` として直接起動します。
-SDカードにはブートローダー用のRAWイメージを書き込み、ルートファイルシステムは
-カーネルに内蔵したinitramfsを使います。
-
-### 3. DTBとSDイメージを作る
-
-[`cpu18.dts`](cpu18.dts) には、Nexys A7向けの50 MHzのCPU・タイマー、
-128 MiBのDDR、CLINT、PLIC、115200 baudのUART Liteを記述しています。
-同梱の [`cpu18.dtb`](cpu18.dtb) を使えます。DTSを編集した場合は `dtc` で再生成します。
-
-`CPU18/soft/make` はブートローダーのビルドに既定で
-`/opt/riscv/bin/riscv32-unknown-elf-gcc` を使います。別のツールチェーンを使う場合は、
-RV32に対応するGCCの実行ファイルを `RISCV_GCC` で指定します。
-
-```sh
-dtc -I dts -O dtb -o CPU18/cpu18.dtb CPU18/cpu18.dts
-SD_BOOT_LBA=0 CPU18/soft/make \
-    CPU18/linux-cpu18/arch/riscv/boot/Image CPU18/cpu18.dtb
-```
-
-生成物はFPGAの起動用BRAMに入れる `CPU18/soft/boot.hex` と、SDカードに書き込む
-`CPU18/soft/linux.sd.bin` です。FPGA用ビットストリームには、このビルドで生成した
-`boot.hex` を組み込みます。Vivadoの手順は上の[ビルド](#ビルド)を参照してください。
-
-### 4. SDカードにRAWで書き込む
-
-```sh
-lsblk -o NAME,SIZE,MODEL,TRAN,MOUNTPOINTS
-```
-
-容量とモデルを確認し、対象のSDカードを特定します。マウント中のパーティションが
-あればアンマウントします。以下の `/dev/sdX` は、確認したカード全体のデバイス名に
-置き換えてください。**LBA 0に書き込むと、カードの既存パーティション情報が上書きされます。**
-
-```sh
-sudo dd if=CPU18/soft/linux.sd.bin of=/dev/sdX \
-    bs=512 seek=0 conv=sync,notrunc,fsync status=progress
-```
-
-`seek` は512バイト単位で指定し、ビルド時の `SD_BOOT_LBA` とそろえます。
-書き込みが完了したらカードをNexys A7に挿し、同じビルドのビットストリームで起動します。
-起動ログはUSB-UARTで115200 baud、8N1、フロー制御なしで確認します。
-`Run /init as init process` の後に `CPU18 shell. Type help.` と `cpu18#` が出たら、
-次のようにコマンドを入力し、それぞれEnterを押します。
-
-```text
-cpu18# help
-help  echo [text]  pwd  cd [dir]  ls [dir]  cat file
-cpu18# echo hello
-hello
-cpu18# pwd
-/
-cpu18# ls /
-```
-
-シェルが使えるコマンドはこの6つです。BusyBox、外部コマンド、パイプ、
-リダイレクトを使うには別途対応が必要です。シェルを変更してカーネルを再ビルドしたら、
-SDイメージを書き直します。`boot.hex` の内容が変わった場合は、そのファイルを組み込んだ
-ビットストリームも再生成します。`boot.hex` が書き込み済みのビットストリームに
-使ったファイルと同一なら、ビットストリームはそのまま使えます。
-
-Linux用ローダーは `BOOT: SD init complete` を表示した後、256 KiB転送するごとに
-`BOOT: copied another 256 KiB` を表示します。標準ビルドのSPIクロックは
-50 MHz ÷ 128（約390.6 kHz）です。3.1 MBのイメージではデータ転送だけで約64秒かかり、
-SDコマンドやDDRへの書き込み時間が加わります。手動で作ったVivadoプロジェクトでも、
-CPU・UART・SPI IPの入力クロックを50 MHz、SPIの分周比を128にそろえてください。
-
-### SDイメージの配置
-
-SDイメージではカーネルを先頭に置き、次の512バイト境界からDTBを配置します。
-ローダーはカーネルをDDRの `0x8000_0000`、DTBを `0x87F0_0000` に転送し、
-`a0 = 0`、`a1 = 0x87F0_0000` でカーネルに制御を渡します。
-カーネルの実行時メモリ領域とDTBの配置が重ならない構成にしてください。
-LinuxのCLINTノードにはベース `0x2000_0000`、サイズ `0x10000` を記述し、
-`interrupts-extended = <&cpu_intc 3 &cpu_intc 7>;` のようにhart 0の
-割り込みコントローラにソフトウェアIRQ 3とタイマーIRQ 7を接続します。
-
-BRAMに入るのはローダーです。ローダーのリンク時に、コード、データ、
-スタックの予約領域が16 KiB内に収まるか検査します。
-引数なしでビルドすると、UART割り込みデモ用の組が生成されます。
-
 ## シミュレーション
 
 ```sh
-CPU18/tests/run.sh
+bash CPU19/tests/run.sh
 ```
 
 Icarus VerilogとRISC-V GCCを使います。命令・CSR・タイマー・AMOの回帰テストに加え、

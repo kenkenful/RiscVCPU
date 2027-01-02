@@ -38,9 +38,18 @@ enum {
     DDR_END = 0x88000000u
 };
 
-#ifdef BOOT_DTB_ADDRESS
-#define BOOT_IMAGE_LIMIT BOOT_DTB_ADDRESS
 #define BOOT_IMAGE_SECTORS ((BOOT_IMAGE_BYTES + SD_BLOCK_BYTES - 1u) / SD_BLOCK_BYTES)
+
+#if defined(BOOT_DISK_BYTES)
+#define RAM_DISK_BASE 0x87e00000u
+#define RAM_DISK_BYTES 0x00100000u
+#define BOOT_IMAGE_LIMIT RAM_DISK_BASE
+_Static_assert(BOOT_DISK_BYTES > 0 && BOOT_DISK_BYTES <= RAM_DISK_BYTES &&
+                   BOOT_DISK_BYTES % SD_BLOCK_BYTES == 0,
+               "RAM disk must contain complete sectors within its reserved range");
+extern void boot_supervisor(uintptr_t entry) __attribute__((noreturn));
+#elif defined(BOOT_DTB_ADDRESS)
+#define BOOT_IMAGE_LIMIT BOOT_DTB_ADDRESS
 _Static_assert(BOOT_DTB_ADDRESS >= DDR_BASE && BOOT_DTB_ADDRESS < DDR_END &&
                    BOOT_DTB_ADDRESS % 8u == 0 && BOOT_DTB_BYTES > 0 &&
                    BOOT_DTB_BYTES <= DDR_END - BOOT_DTB_ADDRESS,
@@ -50,6 +59,12 @@ _Static_assert((uint64_t)SD_BOOT_LBA + BOOT_IMAGE_SECTORS +
                "DTB exceeds the LBA range");
 #else
 #define BOOT_IMAGE_LIMIT DDR_END
+#endif
+
+#ifdef BOOT_DISK_BYTES
+_Static_assert((uint64_t)SD_BOOT_LBA + BOOT_IMAGE_SECTORS +
+                   BOOT_DISK_BYTES / SD_BLOCK_BYTES - 1u <= UINT32_MAX,
+               "RAM disk exceeds the LBA range");
 #endif
 
 _Static_assert(BOOT_IMAGE_BYTES > 0, "Empty boot image");
@@ -233,8 +248,22 @@ int main(void)
     }
 #endif
 
+#ifdef BOOT_DISK_BYTES
+    if (!sd_load(SD_BOOT_LBA + BOOT_IMAGE_SECTORS, RAM_DISK_BASE, BOOT_DISK_BYTES)) {
+        uart_puts("BOOT: RAM disk read failed\r\n");
+        return 1;
+    }
+    // The VirtIO capacity includes the unused sectors after the tar archive.
+    for (uintptr_t addr = RAM_DISK_BASE + BOOT_DISK_BYTES;
+         addr < RAM_DISK_BASE + RAM_DISK_BYTES; addr += sizeof(uint32_t)) {
+        *(volatile uint32_t *)addr = 0;
+    }
+#endif
+
     uart_puts("BOOT: SD to DDR complete\r\n");
-#ifdef BOOT_DTB_ADDRESS
+#ifdef BOOT_DISK_BYTES
+    boot_supervisor(BOOT_LOAD_ADDRESS);
+#elif defined(BOOT_DTB_ADDRESS)
     register uintptr_t hart_id __asm__("a0") = 0;
     register uintptr_t dtb __asm__("a1") = BOOT_DTB_ADDRESS;
     __asm__ volatile ("csrci mstatus, 8\n\tcsrw mie, zero\n\tfence.i\n\tjalr zero, 0(%0)"

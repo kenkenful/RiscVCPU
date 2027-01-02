@@ -94,11 +94,18 @@ module top #(
     wire plic_irq, plic_ready, cache_ready, cache_error;
     wire [31:0] plic_rdata, cache_rdata;
     wire plic_select;
+    wire virtio_select, virtio_ready, virtio_error;
+    wire [31:0] virtio_rdata;
+    wire virtio_dma_valid, virtio_dma_write;
+    wire [31:0] virtio_dma_addr, virtio_dma_wdata;
+    wire [3:0] virtio_dma_wstrb;
     wire clint_timer_pending, clint_software_pending, clint_ready, clint_select;
     wire [31:0] clint_rdata;
-    assign mmio_ready = clint_select ? clint_ready : plic_select ? plic_ready : cache_ready;
-    assign mmio_error = !clint_select && !plic_select && cache_error;
-    assign mmio_rdata = clint_select ? clint_rdata : plic_select ? plic_rdata : cache_rdata;
+    assign mmio_ready = clint_select ? clint_ready : plic_select ? plic_ready :
+                        virtio_select ? virtio_ready : cache_ready;
+    assign mmio_error = virtio_select ? virtio_error : !clint_select && !plic_select && cache_error;
+    assign mmio_rdata = clint_select ? clint_rdata : plic_select ? plic_rdata :
+                        virtio_select ? virtio_rdata : cache_rdata;
     wire ram_en;
     wire [11:0] ram_addr;
     wire [31:0] ram_wdata, ram_read;
@@ -134,6 +141,7 @@ module top #(
         .mmio_valid(mmio_valid), .mmio_write(mmio_write),
         .mmio_addr(mmio_addr), .mmio_wdata(mmio_wdata), .mmio_wstrb(mmio_wstrb),
         .mmio_plic(plic_select),
+        .mmio_virtio(virtio_select),
         .mmio_clint(clint_select),
         .mmio_ready(mmio_ready), .mmio_error(mmio_error), .mmio_rdata(mmio_rdata),
         .ram_en(ram_en), .ram_addr(ram_addr), .ram_wdata(ram_wdata),
@@ -172,14 +180,27 @@ module top #(
         .req_ready(plic_ready), .req_rdata(plic_rdata)
     );
 
+    virtio virtio_0 (
+        .clk(clk), .reset(cpu_reset),
+        .req_valid(mmio_valid && virtio_select), .req_write(mmio_write),
+        .req_offset(mmio_addr[11:0]), .req_wdata(mmio_wdata),
+        .req_ready(virtio_ready), .req_error(virtio_error), .req_rdata(virtio_rdata),
+        .dma_valid(virtio_dma_valid), .dma_write(virtio_dma_write),
+        .dma_addr(virtio_dma_addr), .dma_wdata(virtio_dma_wdata), .dma_wstrb(virtio_dma_wstrb),
+        .dma_ready(cache_ready), .dma_error(cache_error), .dma_rdata(cache_rdata)
+    );
+
     ddr_cache cache_0 (
         .clk(clk), .reset(cpu_reset), .invalidate(cache_invalidate),
-        // ページウォークが終わるまでCPUは変換後の要求を発行しない。
-        .req_valid(walk_valid || (mmio_valid && !plic_select && !clint_select)),
-        .req_write(walk_valid ? walk_write : mmio_write),
-        .req_addr(walk_valid ? walk_addr : mmio_addr),
-        .req_wdata(walk_valid ? walk_wdata : mmio_wdata),
-        .req_wstrb(walk_valid ? 4'b1111 : mmio_wstrb), .req_ready(cache_ready),
+        // ページウォーク中とVirtIO通知の応答待ち中はCPUの物理メモリ要求がない。
+        // DMAも同じキャッシュを通し、DDRへの書き込み時に対応するエントリを無効化する。
+        .req_valid(virtio_dma_valid || walk_valid ||
+                   (mmio_valid && !plic_select && !clint_select && !virtio_select)),
+        .req_write(virtio_dma_valid ? virtio_dma_write : walk_valid ? walk_write : mmio_write),
+        .req_addr(virtio_dma_valid ? virtio_dma_addr : walk_valid ? walk_addr : mmio_addr),
+        .req_wdata(virtio_dma_valid ? virtio_dma_wdata : walk_valid ? walk_wdata : mmio_wdata),
+        .req_wstrb(virtio_dma_valid ? virtio_dma_wstrb : walk_valid ? 4'b1111 : mmio_wstrb),
+        .req_ready(cache_ready),
         .req_error(cache_error), .req_rdata(cache_rdata),
         .bus_valid(bus_valid), .bus_write(bus_write), .bus_addr(bus_addr),
         .bus_wdata(bus_wdata), .bus_wstrb(bus_wstrb), .bus_ready(bus_ready),

@@ -19,6 +19,7 @@ module riscv #(
       mmio_write,
       mmio_addr,
       mmio_plic,
+      mmio_virtio,
       mmio_clint,
       mmio_wdata,
       mmio_wstrb,
@@ -61,7 +62,7 @@ module riscv #(
     // readyはAXI応答の到着を示す。正常な読み出しではrdataが有効で、異常時はerrorも立つ。
     output wire mmio_valid, mmio_write;
     output wire [31:0] mmio_addr, mmio_wdata;
-    output wire mmio_plic, mmio_clint;
+    output wire mmio_plic, mmio_clint, mmio_virtio;
     output wire [3:0] mmio_wstrb;
     input wire mmio_ready, mmio_error;
     input wire [31:0] mmio_rdata;
@@ -337,10 +338,12 @@ module riscv #(
     wire external_mmio = AXI_MMIO &&
         ((data_addr & AXI_MMIO_MASK) == UART_MMIO_BASE ||
          (data_addr & AXI_MMIO_MASK) == SPI_MMIO_BASE);
+    wire virtio_access = data_addr >= VIRTIO_BASE && data_addr < VIRTIO_END;
     wire plic_access = data_addr >= PLIC_BASE && data_addr < PLIC_END;
     wire data_bram = data_addr[31:addr_width+2] == 0;
     wire data_physical_fault = data_access && !legacy_uart &&
         ((clint_access || plic_access) ? (data_mode != MACHINE_MODE || !(i_lw || i_sw)) :
+         virtio_access ? (data_mode == USER_MODE || !(i_lw || i_sw)) :
          (!data_bram && !in_ddr(data_addr) && (atomic_op || !external_mmio)));
     wire data_page_fault = data_translate && mmu_ready && mmu_page_fault;
     wire data_bus_fault = data_physical_fault || (data_translate && mmu_ready && mmu_access_fault);
@@ -352,6 +355,7 @@ module riscv #(
     reg [31:0] csr_old, csr_new;
     wire [31:0] memory_wdata = state == AMO_WRITE ? atomic_store_data : saved_store_data;
     assign mmio_valid = fetch_ddr || (memory_active && saved_bus);
+    assign mmio_virtio = mmio_addr >= VIRTIO_BASE && mmio_addr < VIRTIO_END;
     assign mmio_plic = mmio_addr >= PLIC_BASE && mmio_addr < PLIC_END;
     assign mmio_clint = memory_active && saved_clint;
     assign mmio_write = !fetch_ddr && |memory_wstrb;
@@ -971,7 +975,7 @@ module riscv #(
                         saved_wmem <= translated_store ? wmem : 0;
                         saved_rmem <= rmem;
                         saved_write_back <= is_write_back;
-                        saved_bus <= in_ddr(data_addr) || plic_access || clint_access || external_mmio;
+                        saved_bus <= in_ddr(data_addr) || plic_access || clint_access || virtio_access || external_mmio;
                         saved_clint <= clint_access && !atomic_op;
                         saved_uart <= legacy_uart;
                         if (i_sc || is_store || legacy_uart || amo) reservation_valid <= 0;

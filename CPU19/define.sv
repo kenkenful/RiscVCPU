@@ -90,6 +90,12 @@ localparam [31:0] EXCEPTION_DELEGATION_MASK = 32'h0000_b3ff;
 localparam [31:0] SRET_INSTRUCTION = 32'h1020_0073;
 localparam [6:0] SFENCE_VMA_FUNCT7 = 7'b0001001;
 
+// Legacy VirtIO MMIOとDDR上のRAMディスク（末尾付近の1 MiB）。
+localparam [31:0] VIRTIO_BASE = 32'h1000_1000;
+localparam [31:0] VIRTIO_END = VIRTIO_BASE + 32'h1000;
+localparam [31:0] VIRTIO_DISK_BASE = 32'h87e0_0000;
+localparam [31:0] VIRTIO_DISK_BYTES = 32'h0010_0000;
+
 // csr register
 parameter MSTATUS_ADDR   = 12'h300;
 parameter MISA_ADDR      = 12'h301;

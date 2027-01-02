@@ -1,12 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
-if (( $# != 0 && $# != 2 )); then
-    printf 'Usage: %s [Image board.dtb]\n' "$0" >&2
-    exit 1
-fi
-if (( $# == 2 )); then
+mode=test
+output_dir=
+if (( $# == 4 )) && [[ $1 == --os ]]; then
+    mode=os
+    kernel=$(realpath -- "$2")
+    disk=$(realpath -- "$3")
+    mkdir -p -- "$4"
+    output_dir=$(realpath -- "$4")
+elif (( $# == 2 )); then
+    mode=linux
     kernel=$(realpath -- "$1")
     dtb=$(realpath -- "$2")
+elif (( $# != 0 )); then
+    printf 'Usage: %s [Image board.dtb | --os kernel.bin disk.tar output-directory]\n' "$0" >&2
+    exit 1
 fi
 cd "$(dirname "$0")"
 
@@ -19,10 +27,20 @@ trap 'rm -rf "$build_dir"' EXIT
 sd_lba=${SD_BOOT_LBA:-0}
 ddr_app_base=0x80000000
 
+output_dir=${output_dir:-$PWD}
 boot_flags=()
+boot_objects=()
 sd_image=test.sd.bin
 "$gcc" -march=rv32i -mabi=ilp32 -c start.S -o "$build_dir/start.o"
-if (( $# == 2 )); then
+if [[ $mode == os ]]; then
+    ddr_app_base=0x80200000
+    image_bytes=$(wc -c < "$kernel")
+    disk_bytes=$(wc -c < "$disk")
+    boot_flags=(-DBOOT_DISK_BYTES="$disk_bytes")
+    sd_image=os.sd.bin
+    "$gcc" -march=rv32i_zicsr_zifencei -mabi=ilp32 -c sbi.S -o "$build_dir/sbi.o"
+    boot_objects+=("$build_dir/sbi.o")
+elif [[ $mode == linux ]]; then
     image_bytes=$(wc -c < "$kernel")
     dtb_bytes=$(wc -c < "$dtb")
     boot_flags=(-DBOOT_DTB_ADDRESS=0x87f00000 -DBOOT_DTB_BYTES="$dtb_bytes")
@@ -43,16 +61,20 @@ fi
     -DSD_BOOT_LBA="$sd_lba" -DBOOT_IMAGE_BYTES="$image_bytes" \
     "${boot_flags[@]}" -c boot.c -o "$build_dir/boot.o"
 "${prefix}ld" -m elf32lriscv --no-relax --gc-sections -static --defsym=__ram_length=0x4000 \
-    "$build_dir/start.o" "$build_dir/boot.o" -T link.ld -o "$build_dir/boot.elf"
+    "$build_dir/start.o" "$build_dir/boot.o" "${boot_objects[@]}" -T link.ld -o "$build_dir/boot.elf"
 "${prefix}objcopy" -O binary --gap-fill 0 --pad-to 0x4000 "$build_dir/boot.elf" "$build_dir/boot.bin"
 od -An -tx4 -w4 -v --endian=little "$build_dir/boot.bin" > "$build_dir/boot.hex"
 
-if (( $# == 2 )); then
+if [[ $mode != test ]]; then
     cp -- "$kernel" "$build_dir/$sd_image"
     truncate -s "$(( (image_bytes + 511) / 512 * 512 ))" "$build_dir/$sd_image"
-    cat -- "$dtb" >> "$build_dir/$sd_image"
+    if [[ $mode == os ]]; then
+        cat -- "$disk" >> "$build_dir/$sd_image"
+    else
+        cat -- "$dtb" >> "$build_dir/$sd_image"
+    fi
 fi
 
-mv "$build_dir/boot.hex" "$build_dir/$sd_image" .
+mv "$build_dir/boot.hex" "$build_dir/$sd_image" "$output_dir/"
 printf 'boot.hex: BRAM initial image at 0x00000000\n%s: %s bytes starting at SD sector %s, DDR entry %s\n' \
-    "$sd_image" "$(wc -c < "$sd_image")" "$sd_lba" "$ddr_app_base"
+    "$sd_image" "$(wc -c < "$output_dir/$sd_image")" "$sd_lba" "$ddr_app_base"

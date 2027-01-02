@@ -24,7 +24,7 @@ set_property board_part $board [current_project]
 add_files -norecurse [list $root/CPU19/vivado/cpu16_bd.v $root/CPU19/top.v \
     $root/CPU19/mem.sv $root/CPU19/riscv.sv $root/CPU19/define.sv \
     $root/CPU19/axi_mmio.sv $root/CPU19/ddr_cache.sv $root/CPU19/mdiv.sv \
-    $root/CPU19/plic.sv $root/CPU19/clint.sv $root/CPU19/mmu.sv $boot_file]
+    $root/CPU19/plic.sv $root/CPU19/clint.sv $root/CPU19/mmu.sv $root/CPU19/virtio.sv $boot_file]
 set_property file_type {Memory Initialization Files} [get_files */boot.hex]
 add_files -fileset constrs_1 -norecurse $root/CPU19/vivado/nexys_a7.xdc
 set_property PROCESSING_ORDER LATE [get_files */nexys_a7.xdc]
