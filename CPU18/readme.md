@@ -173,7 +173,8 @@ sudo apt install git build-essential gcc-riscv64-linux-gnu \
 
 `riscv64-linux-gnu-` はクロスツールチェーンの接頭辞です。カーネル設定でRV32を選ぶと、
 コンパイラとリンカにRV32向けのオプションが渡されます。
-`CPU18/linux-cpu18` にLinux 6.12のソースを取得済みなら、次のクローンは省略できます。
+Linux 6.12のソースは、上流のLinuxリポジトリから `CPU18/linux-cpu18` に取得します。
+取得済みなら、次のクローンは省略できます。
 
 ```sh
 git clone --depth 1 --branch v6.12 \
